@@ -315,6 +315,7 @@
   const COMMENT_UPLOAD_CALLBACK_API_PATH = "/bbs/app/api/qcloud/cos/upload/callback/v2";
   const LINK_AWARD_API_PATH = "/bbs/app/profile/award/link";
   const FAVOUR_LIST_API_PATH = "/bbs/web/profile/favours";
+  const FAVOUR_TOGGLE_API_PATH = "/bbs/app/link/favour";
   const MESSAGE_API_PATH = "/bbs/app/user/message";
   const EMOJI_API_PATH = "/bbs/app/api/emojis/list";
   const FEEDS_API_PATH = "/bbs/app/feeds";
@@ -398,6 +399,7 @@
   let favoriteFoldersCache = null;
   let favoriteAllItemsPromise = null;
   let favoriteInitialItemsPromise = null;
+  const favoriteRemovingIds = new Set();
   let favoriteDialogOutsideClickBound = false;
   let headerToastTimer = null;
   let browseHistoryReady = false;
@@ -408,6 +410,7 @@
   let headerMoreMenuOutsideClickBound = false;
   let feedAiCaptureBound = false;
   let feedAwardCaptureBound = false;
+  let feedUnfavouriteCaptureBound = false;
   let feedImageCaptureBound = false;
   let heyboxWebLinkCaptureBound = false;
   let homeFeedFocusRefreshGuardBound = false;
@@ -461,6 +464,7 @@
     items: [],
     offset: 0,
     complete: false,
+    truncatedByLimit: false,
     loading: false
   };
   const browseHistoryState = {
@@ -505,6 +509,10 @@
 
   function isSearchPage() {
     return window.location.pathname.startsWith("/app/search");
+  }
+
+  function isUserFavourPage() {
+    return window.location.pathname.startsWith("/app/user/favour");
   }
 
   function isCommunityHomePage() {
@@ -2011,6 +2019,75 @@
         border-color: #c8d7e8;
         box-shadow: 0 8px 22px rgba(20, 25, 30, 0.08);
         transform: translateY(-1px);
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__row {
+        display: flex;
+        min-width: 0;
+        align-items: stretch;
+        gap: 8px;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__row + .better-post-browser__row {
+        margin-top: 8px;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__row > .better-message-popover__item {
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove {
+        box-sizing: border-box;
+        display: inline-flex;
+        width: 58px;
+        flex: 0 0 58px;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 8px 4px;
+        border: 1px solid #f0d9d9;
+        border-radius: 8px;
+        background: #fffafa;
+        color: #c24b4b;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1.2;
+        transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove:hover:not(:disabled) {
+        border-color: #e39a9a;
+        background: #fff1f1;
+        color: #b3261e;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove:disabled {
+        cursor: wait;
+        opacity: 0.68;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove:focus-visible {
+        outline: 2px solid rgba(39, 117, 209, 0.72);
+        outline-offset: 2px;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove-icon {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.4;
+        stroke-linecap: round;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove-label {
+        display: block;
+        white-space: nowrap;
       }
 
       .${FAVORITE_POPOVER_CLASS} .better-message-popover__context {
@@ -4934,8 +5011,63 @@
         border-color: #9ec6f2;
       }
 
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button {
+        box-sizing: border-box;
+        display: inline-flex;
+        height: 26px;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        margin-left: 6px;
+        margin-right: 2px;
+        padding: 0 9px;
+        border: 1px solid #f0cdcd;
+        border-radius: 13px;
+        background: #fff7f7;
+        color: #c24b4b;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+        transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .bbs-list-content__header:not(.better-ai-summary-header) .better-feed-unfavourite-button {
+        margin-left: auto;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button:hover:not(:disabled) {
+        border-color: #df9c9c;
+        background: #fff0f0;
+        color: #b3261e;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button:focus-visible {
+        outline: 2px solid rgba(39, 117, 209, 0.72);
+        outline-offset: 2px;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button:disabled {
+        cursor: wait;
+        opacity: 0.68;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button__icon {
+        width: 13px;
+        height: 13px;
+        flex: 0 0 auto;
+      }
+
       .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .bbs-list-content__header.better-ai-summary-header .list-cotent__operation-btn,
       .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .bbs-list-content__header.better-ai-summary-header .list-content__operation-btn {
+        margin-left: 4px !important;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button + .list-cotent__operation-btn,
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button + .list-content__operation-btn {
         margin-left: 4px !important;
       }
 
@@ -8140,6 +8272,17 @@
         display: none;
       }
 
+      /* 站内收藏页：取消标题条吸顶并隐藏返回按钮，同时隐藏回顶按钮，避免覆盖帖子内容 */
+      #page-user-favour .user-favour__header {
+        position: static !important;
+        top: auto !important;
+      }
+
+      #page-user-favour .user-favour__header .page-header__back-btn,
+      #page-user-favour .scroll-list__button-group {
+        display: none !important;
+      }
+
       /* 轻提示：复制链接等结果的统一反馈 */
       .${HEADER_TOAST_CLASS} {
         position: fixed;
@@ -9274,6 +9417,17 @@
     });
 
     return `https://api.xiaoheihe.cn${FAVOUR_LIST_API_PATH}?${params.toString()}`;
+  }
+
+  // 收藏 / 取消收藏：web 端用同一接口切换，favour_type=2 表示收藏，favour=0/1 表示取消/添加。
+  function buildFavourToggleApiUrl() {
+    const params = new URLSearchParams({
+      ...getBaseApiParams(),
+      web_version: "3.0",
+      ...createSignedParams(FAVOUR_TOGGLE_API_PATH)
+    });
+
+    return `https://api.xiaoheihe.cn${FAVOUR_TOGGLE_API_PATH}?${params.toString()}`;
   }
 
   function buildMessageApiUrl(options = {}) {
@@ -12978,7 +13132,7 @@
       return;
     }
 
-    const shouldHide = shouldHideFeedItem(item);
+    const shouldHide = row.dataset.betterUnfavorited === "1" || shouldHideFeedItem(item);
     row.hidden = shouldHide;
     row.style.display = shouldHide ? "none" : "";
   }
@@ -13062,6 +13216,38 @@
     }
     const linkId = getLinkIdFromItem(item);
     setAiButtonComplete(button, Boolean(linkId && aiSummaryCache.has(linkId)));
+  }
+
+  function ensureFeedUnfavouriteButton(item) {
+    const header = item.querySelector(".bbs-list-content__header");
+    const operationButton = header?.querySelector(".list-cotent__operation-btn, .list-content__operation-btn");
+    const existing = header?.querySelector(".better-feed-unfavourite-button") || null;
+    if (!header || !operationButton || !isUserFavourPage()) {
+      existing?.remove();
+      return;
+    }
+
+    let button = existing;
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "better-feed-unfavourite-button";
+      button.title = "取消收藏";
+      button.setAttribute("aria-label", "取消收藏");
+      button.innerHTML = `
+        <svg class="better-feed-unfavourite-button__icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6.5 4.75A2.25 2.25 0 0 1 8.75 2.5h6.5a2.25 2.25 0 0 1 2.25 2.25v16.1a.75.75 0 0 1-1.18.61L12 18.43l-4.32 3.03a.75.75 0 0 1-1.18-.61V4.75Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path>
+          <path d="M9.4 8.6l5.2 5.2M14.6 8.6l-5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+        </svg>
+        <span class="better-feed-unfavourite-button__label">取消收藏</span>
+      `;
+      const aiButton = header.querySelector(".better-ai-summary-button");
+      if (aiButton) {
+        aiButton.insertAdjacentElement("afterend", button);
+      } else {
+        operationButton.insertAdjacentElement("beforebegin", button);
+      }
+    }
   }
 
   function syncAiSummaryButtons() {
@@ -13962,6 +14148,51 @@
   // BEGIN src\content\feed-actions.js
 // 信息流点击捕获、行高同步、左侧菜单与快捷屏蔽。
 // 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
+  async function unfavouriteFeedItem(item, linkId, button) {
+    const id = String(linkId || "").trim();
+    if (!id || favoriteRemovingIds.has(id)) {
+      return;
+    }
+
+    favoriteRemovingIds.add(id);
+    const label = button.querySelector(".better-feed-unfavourite-button__label");
+    const originalLabel = label?.textContent || "取消收藏";
+    button.disabled = true;
+    button.classList.add("is-loading");
+    button.setAttribute("aria-busy", "true");
+    if (label) {
+      label.textContent = "取消中";
+    }
+
+    try {
+      await requestFavouriteToggle(id, false);
+      removeFavoriteItemLocally(id);
+      const row = item.closest(`.${ROW_CLASS}`);
+      if (row) {
+        row.dataset.betterUnfavorited = "1";
+        row.classList.add("better-feed-row--unfavorited");
+        row.hidden = true;
+        row.style.display = "none";
+      } else {
+        item.style.display = "none";
+      }
+      showHeaderToast("已取消收藏");
+    } catch (error) {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.classList.remove("is-loading");
+        button.removeAttribute("aria-busy");
+        if (label) {
+          label.textContent = originalLabel;
+        }
+      }
+      const reason = error?.message ? `：${error.message}` : "";
+      showHeaderToast(`取消收藏失败${reason}`);
+    } finally {
+      favoriteRemovingIds.delete(id);
+    }
+  }
+
   function bindFeedItemActions(item, linkId) {
     if (item.dataset.betterActionsBound === "1") {
       return;
@@ -13988,6 +14219,15 @@
         event.stopPropagation();
         event.stopImmediatePropagation();
         summarizeFeedItem(item, linkId, aiButton);
+        return;
+      }
+
+      const unfavouriteButton = event.target.closest(".better-feed-unfavourite-button");
+      if (unfavouriteButton && item.contains(unfavouriteButton)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        unfavouriteFeedItem(item, linkId, unfavouriteButton);
         return;
       }
 
@@ -14028,6 +14268,36 @@
       event.stopPropagation();
       event.stopImmediatePropagation();
       awardLink(linkId, linkAwardButton);
+    }, true);
+  }
+
+  function bindFeedUnfavouriteCapture() {
+    if (feedUnfavouriteCaptureBound) {
+      return;
+    }
+
+    feedUnfavouriteCaptureBound = true;
+    document.addEventListener("click", (event) => {
+      if (!(event.target instanceof Element)) {
+        return;
+      }
+
+      const button = event.target.closest(".better-feed-unfavourite-button");
+      const item = button?.closest(FEED_ITEM_SELECTOR);
+      if (!button || !item || !document.documentElement.classList.contains(HOME_LAYOUT_CLASS)) {
+        return;
+      }
+
+      const linkId = getLinkIdFromItem(item);
+      if (!linkId) {
+        return;
+      }
+
+      // 必须在站点路由的冒泡监听之前截断点击，否则会先跳进帖子详情页。
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      unfavouriteFeedItem(item, linkId, button);
     }, true);
   }
 
@@ -14335,6 +14605,7 @@
       ensureFeedItemUserLevel(item);
       normalizeNativeFeedImageLayout(item);
       ensureFeedItemFallbackImages(item, commentCache.get(getLinkIdFromItem(item))?.linkDetail);
+      ensureFeedUnfavouriteButton(item);
       return;
     }
 
@@ -14345,6 +14616,7 @@
 
     bindFeedItemActions(item, linkId);
     ensureAiSummaryButton(item);
+    ensureFeedUnfavouriteButton(item);
     ensureFeedItemUserLevel(item);
     setFeedItemPublishTime(item, commentCache.get(linkId)?.linkCreateAt);
 
@@ -16081,6 +16353,42 @@
     });
   }
 
+  function readFavouriteMutationError(data, fallback) {
+    const message = data?.msg || data?.message || data?.error;
+    return typeof message === "string" && message.trim() ? message.trim() : fallback;
+  }
+
+  // 收藏与取消收藏共用 /bbs/app/link/favour：
+  // favour_type=2 表示收藏，favour=1 收藏、favour=0 取消。
+  function requestFavouriteToggle(linkId, favour) {
+    const id = String(linkId || "").trim();
+    if (!id) {
+      return Promise.reject(new Error("缺少帖子 ID"));
+    }
+
+    return runAfterIdentityCookiesRestored(() => fetch(buildFavourToggleApiUrl(), {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
+      },
+      body: new URLSearchParams({
+        favour_type: "2",
+        link_id: id,
+        favour: favour ? "1" : "0"
+      }).toString()
+    })).then((response) => response.json().catch(() => null).then((data) => {
+      if (!response.ok) {
+        throw new Error(readFavouriteMutationError(data, `收藏操作失败（HTTP ${response.status}）`));
+      }
+      if (data?.status !== "ok") {
+        throw new Error(readFavouriteMutationError(data, "收藏操作失败"));
+      }
+      return data;
+    }));
+  }
+
   function loadFavoriteFolders(options = {}) {
     if (favoriteFoldersCache && options.force !== true) {
       return Promise.resolve(favoriteFoldersCache);
@@ -16113,6 +16421,7 @@
     if (favoriteItemStore.items.length >= FAVORITE_MAX_ITEMS) {
       // 达到本地缓存上限后不再翻页，搜索范围以已缓存的帖子为准。
       favoriteItemStore.items = favoriteItemStore.items.slice(0, FAVORITE_MAX_ITEMS);
+      favoriteItemStore.truncatedByLimit = true;
       favoriteItemStore.complete = true;
     }
   }
@@ -16197,6 +16506,62 @@
     return favoriteItemStore.items.filter((item) => item.folderId === folderId);
   }
 
+  function decrementFavoriteFolderCount(removedItem) {
+    const seen = new Set();
+    const folders = [
+      ...(Array.isArray(favoriteFoldersCache) ? favoriteFoldersCache : []),
+      ...(Array.isArray(favoriteBrowserState.folders) ? favoriteBrowserState.folders : [])
+    ];
+    folders.forEach((folder) => {
+      if (!folder || seen.has(folder)) {
+        return;
+      }
+      seen.add(folder);
+      if (folder.id !== FAVORITE_ALL_FOLDER_ID && (!removedItem?.folderId || folder.id !== removedItem.folderId)) {
+        return;
+      }
+      folder.count = Math.max(0, (Number(folder.count) || 0) - 1);
+    });
+  }
+
+  function removeFavoriteItemLocally(linkId) {
+    const id = String(linkId || "").trim();
+    if (!id) {
+      return;
+    }
+
+    const storeIndex = favoriteItemStore.items.findIndex((item) => item.id === id);
+    const removedItem = storeIndex >= 0
+      ? favoriteItemStore.items[storeIndex]
+      : (favoriteBrowserState.items || []).find((item) => item.id === id) || null;
+    if (storeIndex >= 0) {
+      favoriteItemStore.items.splice(storeIndex, 1);
+    }
+
+    // 服务端收藏少了一条：未翻完的 offset 回退一位，避免下一页漏掉补位上来的帖子。
+    if (storeIndex >= 0 && favoriteItemStore.offset > 0) {
+      favoriteItemStore.offset -= 1;
+    }
+    if (storeIndex >= 0 && favoriteItemStore.truncatedByLimit) {
+      favoriteItemStore.truncatedByLimit = false;
+      favoriteItemStore.complete = false;
+    }
+
+    const removeFromList = (list) => {
+      if (!Array.isArray(list)) {
+        return;
+      }
+      for (let index = list.length - 1; index >= 0; index -= 1) {
+        if (list[index]?.id === id) {
+          list.splice(index, 1);
+        }
+      }
+    };
+    removeFromList(favoriteBrowserState.items);
+    removeFromList(favoriteBrowserState.cy?.items);
+    decrementFavoriteFolderCount(removedItem);
+  }
+
   // 读取某个收藏夹下的全部帖子（必要时补全分页），供搜索使用。
   function loadFavoriteItems(folderId = FAVORITE_ALL_FOLDER_ID) {
     return ensureAllFavoriteItems().then(() => getFavoriteFolderItems(folderId));
@@ -16243,7 +16608,7 @@
     const avatar = item.authorAvatar || "";
     const fallback = item.authorAvatarFallback || Array.from(author || "作")[0] || "作";
     const title = item.title || "未命名帖子";
-    return `
+    const cardHtml = `
       <a class="better-message-popover__item better-post-browser__item${animateIndex >= 0 ? " better-message-popover__item--enter" : ""}"
         href="/app/bbs/link/${escapeHtml(item.id)}"
         target="_blank"
@@ -16275,6 +16640,28 @@
           <div class="better-message-popover__media-row">${options.metaHtml || ""}</div>
         </div>
       </a>
+    `;
+    if (!options.actionHtml) {
+      return cardHtml;
+    }
+    return `
+      <div class="better-post-browser__row" role="listitem" data-post-browser-row="${escapeHtml(item.id)}">
+        ${cardHtml}
+        ${options.actionHtml}
+      </div>
+    `;
+  }
+
+  function renderFavoriteRemoveButton(item) {
+    const title = item.title || "未命名帖子";
+    return `
+      <button type="button" class="better-post-browser__remove" data-favorite-remove="${escapeHtml(item.id)}"
+        aria-label="${escapeHtml(`取消收藏：${title}`)}" title="取消收藏">
+        <svg class="better-post-browser__remove-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18"></path>
+        </svg>
+        <span class="better-post-browser__remove-label">取消收藏</span>
+      </button>
     `;
   }
 
@@ -16529,7 +16916,8 @@
     return state.items.map((item, index) => renderPostBrowserItem(item, {
       openTarget: "favorite",
       animateIndex: index >= animateFrom ? index - animateFrom : -1,
-      metaHtml: renderFavoriteItemMeta(item)
+      metaHtml: renderFavoriteItemMeta(item),
+      actionHtml: renderFavoriteRemoveButton(item)
     })).join("");
   }
 
@@ -17165,6 +17553,58 @@
     }, true);
   }
 
+  async function handleFavoriteRemoveClick(button) {
+    const linkId = String(button?.dataset.favoriteRemove || "").trim();
+    if (!linkId || favoriteRemovingIds.has(linkId)) {
+      return;
+    }
+
+    favoriteRemovingIds.add(linkId);
+    const label = button.querySelector(".better-post-browser__remove-label");
+    const originalLabel = label?.textContent || "取消收藏";
+    button.disabled = true;
+    button.classList.add("is-loading");
+    button.setAttribute("aria-busy", "true");
+    if (label) {
+      label.textContent = "取消中";
+    }
+
+    try {
+      await requestFavouriteToggle(linkId, false);
+      removeFavoriteItemLocally(linkId);
+      showHeaderToast("已取消收藏");
+      const state = favoriteBrowserState;
+      const row = button.closest("[data-post-browser-row]");
+      if (row?.isConnected && state.items.length) {
+        row.remove();
+        const popover = ensureFavoritePopover();
+        const countNode = popover?.querySelector("[data-favorite-count]");
+        const footer = popover?.querySelector("[data-favorite-footer]");
+        if (countNode) {
+          countNode.textContent = `${state.items.length} 篇`;
+        }
+        if (footer) {
+          footer.textContent = renderFavoriteFooterText();
+        }
+      } else {
+        renderFavoriteList();
+      }
+    } catch (error) {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.classList.remove("is-loading");
+        button.removeAttribute("aria-busy");
+        if (label) {
+          label.textContent = originalLabel;
+        }
+      }
+      const reason = error?.message ? `：${error.message}` : "";
+      showHeaderToast(`取消收藏失败${reason}`);
+    } finally {
+      favoriteRemovingIds.delete(linkId);
+    }
+  }
+
   function bindFavoriteBrowserInteractions(popover) {
     if (!popover || popover.dataset.favoriteBrowserBound === "1") {
       return;
@@ -17180,6 +17620,14 @@
       if (event.target.closest("[data-favorite-search-clear]")) {
         event.preventDefault();
         clearFavoriteSearch();
+        return;
+      }
+      const removeButton = event.target.closest("[data-favorite-remove]");
+      if (removeButton) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        handleFavoriteRemoveClick(removeButton);
         return;
       }
       if (event.target.closest("[data-favorite-retry]")) {
@@ -20009,6 +20457,7 @@
     captureExistingApiEntries();
     bindFeedAiCapture();
     bindFeedAwardCapture();
+    bindFeedUnfavouriteCapture();
     bindFeedImageCapture();
     bindHeyboxWebLinkCapture();
     bindTopicSearchCapture();

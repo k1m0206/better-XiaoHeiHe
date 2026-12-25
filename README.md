@@ -7,6 +7,7 @@
 ### 信息流与详情页
 
 - 在社区首页、话题页、个人主页、收藏页和搜索页的信息流右侧展示评论预览。
+- 站内收藏页的每条帖子头部提供“取消收藏”快捷按钮，点击会先于帖子路由拦截，不跳转、不刷新页面；成功后立即隐藏该条目。收藏弹层取消后也只移除当前行并更新计数，不整块重绘列表。原生返回标题条不再吸顶，返回按钮与右下角回顶悬浮按钮已隐藏。
 - 可在通用设置中统一调整信息流和帖子详情页“帖子 + 评论区”的浏览器宽度占比，以及帖子与评论区的内部宽度比例。
 - 评论预览高度跟随帖子内容，评论较多时在预览区域内滚动，不额外撑高信息流。
 - 帖子底部显示发布时间，并支持直接点赞帖子。
@@ -22,7 +23,7 @@
 - 提供全局搜索框，并读取 `website:bbs-search-history` 展示搜索历史。
 - 搜索框支持历史筛选、点击历史项搜索，以及保存新搜索关键词。
 - 提供回复消息和点赞消息入口，支持分页加载。
-- 提供收藏入口，打开后自动加载前五页收藏（最多 100 条），支持搜索和继续分页；也可跳转到小黑盒站内收藏页。
+- 提供收藏入口，打开后自动加载前五页收藏（最多 100 条），支持搜索和继续分页；每条收藏右侧提供“取消收藏”按钮，可直接同步取消服务端收藏并从列表移除；也可跳转到小黑盒站内收藏页。
 - 提供浏览历史入口，按最近浏览时间倒序展示打开过的帖子；历史只保存在本地，可一键清空。
 - 从浏览历史和收藏列表打开的帖子使用新标签页，不替换当前页面。
 - 将“小黑盒加速器”“黑盒语音”“黑盒工坊”“开放平台”“加入我们”收纳到“更多”二级菜单。
@@ -109,7 +110,7 @@ src/shared/
 评论发送接口的离线回归测试（需要 Node.js，不会发送网络请求）：
 
 ```powershell
-node --test scripts/test-comment-create.cjs
+node --test scripts/test-comment-create.cjs scripts/test-profile-events-feed.cjs scripts/test-favorite-remove.cjs scripts/test-favour-page.cjs
 ```
 
 ### 打包
@@ -176,12 +177,13 @@ GET  /bbs/app/api/emojis/list
 GET  /bbs/app/user/message
 GET  /bbs/app/feeds
 GET  /bbs/web/profile/favours
+POST /bbs/app/link/favour
 POST /bbs/app/comment/support
 POST /bbs/app/profile/award/link
 POST /bbs/app/comment/create
 ```
 
-收藏入口使用 `/bbs/web/profile/favours` 分页读取收藏帖子，打开时自动加载前五页（最多 100 条），并支持继续分页和搜索。收藏夹分组、CY 收藏和创建收藏夹暂未接入，因此不在弹层中显示这些入口。
+收藏入口使用 `/bbs/web/profile/favours` 分页读取收藏帖子，打开时自动加载前五页（最多 100 条），并支持继续分页和搜索。每条收藏提供“取消收藏”按钮，调用 `/bbs/app/link/favour`（`favour_type=2&favour=0`）同步服务端状态，成功后即时从列表和本地缓存移除，并回退未完成分页的偏移量以避免漏帖。收藏夹分组、CY 收藏和创建收藏夹暂未接入，因此不在弹层中显示这些入口。
 
 评论创建接口使用 `https://api.xiaoheihe.cn/bbs/app/comment/create`，通过当前网页登录 Cookie 鉴权，并在 URL 中携带当前用户的 `heybox_id`。
 

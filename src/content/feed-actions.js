@@ -1,5 +1,50 @@
 // 信息流点击捕获、行高同步、左侧菜单与快捷屏蔽。
 // 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
+  async function unfavouriteFeedItem(item, linkId, button) {
+    const id = String(linkId || "").trim();
+    if (!id || favoriteRemovingIds.has(id)) {
+      return;
+    }
+
+    favoriteRemovingIds.add(id);
+    const label = button.querySelector(".better-feed-unfavourite-button__label");
+    const originalLabel = label?.textContent || "取消收藏";
+    button.disabled = true;
+    button.classList.add("is-loading");
+    button.setAttribute("aria-busy", "true");
+    if (label) {
+      label.textContent = "取消中";
+    }
+
+    try {
+      await requestFavouriteToggle(id, false);
+      removeFavoriteItemLocally(id);
+      const row = item.closest(`.${ROW_CLASS}`);
+      if (row) {
+        row.dataset.betterUnfavorited = "1";
+        row.classList.add("better-feed-row--unfavorited");
+        row.hidden = true;
+        row.style.display = "none";
+      } else {
+        item.style.display = "none";
+      }
+      showHeaderToast("已取消收藏");
+    } catch (error) {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.classList.remove("is-loading");
+        button.removeAttribute("aria-busy");
+        if (label) {
+          label.textContent = originalLabel;
+        }
+      }
+      const reason = error?.message ? `：${error.message}` : "";
+      showHeaderToast(`取消收藏失败${reason}`);
+    } finally {
+      favoriteRemovingIds.delete(id);
+    }
+  }
+
   function bindFeedItemActions(item, linkId) {
     if (item.dataset.betterActionsBound === "1") {
       return;
@@ -26,6 +71,15 @@
         event.stopPropagation();
         event.stopImmediatePropagation();
         summarizeFeedItem(item, linkId, aiButton);
+        return;
+      }
+
+      const unfavouriteButton = event.target.closest(".better-feed-unfavourite-button");
+      if (unfavouriteButton && item.contains(unfavouriteButton)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        unfavouriteFeedItem(item, linkId, unfavouriteButton);
         return;
       }
 
@@ -66,6 +120,36 @@
       event.stopPropagation();
       event.stopImmediatePropagation();
       awardLink(linkId, linkAwardButton);
+    }, true);
+  }
+
+  function bindFeedUnfavouriteCapture() {
+    if (feedUnfavouriteCaptureBound) {
+      return;
+    }
+
+    feedUnfavouriteCaptureBound = true;
+    document.addEventListener("click", (event) => {
+      if (!(event.target instanceof Element)) {
+        return;
+      }
+
+      const button = event.target.closest(".better-feed-unfavourite-button");
+      const item = button?.closest(FEED_ITEM_SELECTOR);
+      if (!button || !item || !document.documentElement.classList.contains(HOME_LAYOUT_CLASS)) {
+        return;
+      }
+
+      const linkId = getLinkIdFromItem(item);
+      if (!linkId) {
+        return;
+      }
+
+      // 必须在站点路由的冒泡监听之前截断点击，否则会先跳进帖子详情页。
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      unfavouriteFeedItem(item, linkId, button);
     }, true);
   }
 
@@ -373,6 +457,7 @@
       ensureFeedItemUserLevel(item);
       normalizeNativeFeedImageLayout(item);
       ensureFeedItemFallbackImages(item, commentCache.get(getLinkIdFromItem(item))?.linkDetail);
+      ensureFeedUnfavouriteButton(item);
       return;
     }
 
@@ -383,6 +468,7 @@
 
     bindFeedItemActions(item, linkId);
     ensureAiSummaryButton(item);
+    ensureFeedUnfavouriteButton(item);
     ensureFeedItemUserLevel(item);
     setFeedItemPublishTime(item, commentCache.get(linkId)?.linkCreateAt);
 
