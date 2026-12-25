@@ -2093,7 +2093,7 @@
       return;
     }
 
-    const shouldHide = shouldHideFeedItem(item);
+    const shouldHide = row.dataset.betterUnfavorited === "1" || shouldHideFeedItem(item);
     row.hidden = shouldHide;
     row.style.display = shouldHide ? "none" : "";
   }
@@ -2177,6 +2177,38 @@
     }
     const linkId = getLinkIdFromItem(item);
     setAiButtonComplete(button, Boolean(linkId && aiSummaryCache.has(linkId)));
+  }
+
+  function ensureFeedUnfavouriteButton(item) {
+    const header = item.querySelector(".bbs-list-content__header");
+    const operationButton = header?.querySelector(".list-cotent__operation-btn, .list-content__operation-btn");
+    const existing = header?.querySelector(".better-feed-unfavourite-button") || null;
+    if (!header || !operationButton || !isUserFavourPage()) {
+      existing?.remove();
+      return;
+    }
+
+    let button = existing;
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "better-feed-unfavourite-button";
+      button.title = "取消收藏";
+      button.setAttribute("aria-label", "取消收藏");
+      button.innerHTML = `
+        <svg class="better-feed-unfavourite-button__icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6.5 4.75A2.25 2.25 0 0 1 8.75 2.5h6.5a2.25 2.25 0 0 1 2.25 2.25v16.1a.75.75 0 0 1-1.18.61L12 18.43l-4.32 3.03a.75.75 0 0 1-1.18-.61V4.75Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path>
+          <path d="M9.4 8.6l5.2 5.2M14.6 8.6l-5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+        </svg>
+        <span class="better-feed-unfavourite-button__label">取消收藏</span>
+      `;
+      const aiButton = header.querySelector(".better-ai-summary-button");
+      if (aiButton) {
+        aiButton.insertAdjacentElement("afterend", button);
+      } else {
+        operationButton.insertAdjacentElement("beforebegin", button);
+      }
+    }
   }
 
   function syncAiSummaryButtons() {

@@ -337,6 +337,42 @@
     });
   }
 
+  function readFavouriteMutationError(data, fallback) {
+    const message = data?.msg || data?.message || data?.error;
+    return typeof message === "string" && message.trim() ? message.trim() : fallback;
+  }
+
+  // 收藏与取消收藏共用 /bbs/app/link/favour：
+  // favour_type=2 表示收藏，favour=1 收藏、favour=0 取消。
+  function requestFavouriteToggle(linkId, favour) {
+    const id = String(linkId || "").trim();
+    if (!id) {
+      return Promise.reject(new Error("缺少帖子 ID"));
+    }
+
+    return runAfterIdentityCookiesRestored(() => fetch(buildFavourToggleApiUrl(), {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
+      },
+      body: new URLSearchParams({
+        favour_type: "2",
+        link_id: id,
+        favour: favour ? "1" : "0"
+      }).toString()
+    })).then((response) => response.json().catch(() => null).then((data) => {
+      if (!response.ok) {
+        throw new Error(readFavouriteMutationError(data, `收藏操作失败（HTTP ${response.status}）`));
+      }
+      if (data?.status !== "ok") {
+        throw new Error(readFavouriteMutationError(data, "收藏操作失败"));
+      }
+      return data;
+    }));
+  }
+
   function loadFavoriteFolders(options = {}) {
     if (favoriteFoldersCache && options.force !== true) {
       return Promise.resolve(favoriteFoldersCache);
@@ -369,6 +405,7 @@
     if (favoriteItemStore.items.length >= FAVORITE_MAX_ITEMS) {
       // 达到本地缓存上限后不再翻页，搜索范围以已缓存的帖子为准。
       favoriteItemStore.items = favoriteItemStore.items.slice(0, FAVORITE_MAX_ITEMS);
+      favoriteItemStore.truncatedByLimit = true;
       favoriteItemStore.complete = true;
     }
   }
@@ -453,6 +490,62 @@
     return favoriteItemStore.items.filter((item) => item.folderId === folderId);
   }
 
+  function decrementFavoriteFolderCount(removedItem) {
+    const seen = new Set();
+    const folders = [
+      ...(Array.isArray(favoriteFoldersCache) ? favoriteFoldersCache : []),
+      ...(Array.isArray(favoriteBrowserState.folders) ? favoriteBrowserState.folders : [])
+    ];
+    folders.forEach((folder) => {
+      if (!folder || seen.has(folder)) {
+        return;
+      }
+      seen.add(folder);
+      if (folder.id !== FAVORITE_ALL_FOLDER_ID && (!removedItem?.folderId || folder.id !== removedItem.folderId)) {
+        return;
+      }
+      folder.count = Math.max(0, (Number(folder.count) || 0) - 1);
+    });
+  }
+
+  function removeFavoriteItemLocally(linkId) {
+    const id = String(linkId || "").trim();
+    if (!id) {
+      return;
+    }
+
+    const storeIndex = favoriteItemStore.items.findIndex((item) => item.id === id);
+    const removedItem = storeIndex >= 0
+      ? favoriteItemStore.items[storeIndex]
+      : (favoriteBrowserState.items || []).find((item) => item.id === id) || null;
+    if (storeIndex >= 0) {
+      favoriteItemStore.items.splice(storeIndex, 1);
+    }
+
+    // 服务端收藏少了一条：未翻完的 offset 回退一位，避免下一页漏掉补位上来的帖子。
+    if (storeIndex >= 0 && favoriteItemStore.offset > 0) {
+      favoriteItemStore.offset -= 1;
+    }
+    if (storeIndex >= 0 && favoriteItemStore.truncatedByLimit) {
+      favoriteItemStore.truncatedByLimit = false;
+      favoriteItemStore.complete = false;
+    }
+
+    const removeFromList = (list) => {
+      if (!Array.isArray(list)) {
+        return;
+      }
+      for (let index = list.length - 1; index >= 0; index -= 1) {
+        if (list[index]?.id === id) {
+          list.splice(index, 1);
+        }
+      }
+    };
+    removeFromList(favoriteBrowserState.items);
+    removeFromList(favoriteBrowserState.cy?.items);
+    decrementFavoriteFolderCount(removedItem);
+  }
+
   // 读取某个收藏夹下的全部帖子（必要时补全分页），供搜索使用。
   function loadFavoriteItems(folderId = FAVORITE_ALL_FOLDER_ID) {
     return ensureAllFavoriteItems().then(() => getFavoriteFolderItems(folderId));
@@ -499,7 +592,7 @@
     const avatar = item.authorAvatar || "";
     const fallback = item.authorAvatarFallback || Array.from(author || "作")[0] || "作";
     const title = item.title || "未命名帖子";
-    return `
+    const cardHtml = `
       <a class="better-message-popover__item better-post-browser__item${animateIndex >= 0 ? " better-message-popover__item--enter" : ""}"
         href="/app/bbs/link/${escapeHtml(item.id)}"
         target="_blank"
@@ -531,6 +624,28 @@
           <div class="better-message-popover__media-row">${options.metaHtml || ""}</div>
         </div>
       </a>
+    `;
+    if (!options.actionHtml) {
+      return cardHtml;
+    }
+    return `
+      <div class="better-post-browser__row" role="listitem" data-post-browser-row="${escapeHtml(item.id)}">
+        ${cardHtml}
+        ${options.actionHtml}
+      </div>
+    `;
+  }
+
+  function renderFavoriteRemoveButton(item) {
+    const title = item.title || "未命名帖子";
+    return `
+      <button type="button" class="better-post-browser__remove" data-favorite-remove="${escapeHtml(item.id)}"
+        aria-label="${escapeHtml(`取消收藏：${title}`)}" title="取消收藏">
+        <svg class="better-post-browser__remove-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18"></path>
+        </svg>
+        <span class="better-post-browser__remove-label">取消收藏</span>
+      </button>
     `;
   }
 
@@ -785,7 +900,8 @@
     return state.items.map((item, index) => renderPostBrowserItem(item, {
       openTarget: "favorite",
       animateIndex: index >= animateFrom ? index - animateFrom : -1,
-      metaHtml: renderFavoriteItemMeta(item)
+      metaHtml: renderFavoriteItemMeta(item),
+      actionHtml: renderFavoriteRemoveButton(item)
     })).join("");
   }
 
@@ -1421,6 +1537,58 @@
     }, true);
   }
 
+  async function handleFavoriteRemoveClick(button) {
+    const linkId = String(button?.dataset.favoriteRemove || "").trim();
+    if (!linkId || favoriteRemovingIds.has(linkId)) {
+      return;
+    }
+
+    favoriteRemovingIds.add(linkId);
+    const label = button.querySelector(".better-post-browser__remove-label");
+    const originalLabel = label?.textContent || "取消收藏";
+    button.disabled = true;
+    button.classList.add("is-loading");
+    button.setAttribute("aria-busy", "true");
+    if (label) {
+      label.textContent = "取消中";
+    }
+
+    try {
+      await requestFavouriteToggle(linkId, false);
+      removeFavoriteItemLocally(linkId);
+      showHeaderToast("已取消收藏");
+      const state = favoriteBrowserState;
+      const row = button.closest("[data-post-browser-row]");
+      if (row?.isConnected && state.items.length) {
+        row.remove();
+        const popover = ensureFavoritePopover();
+        const countNode = popover?.querySelector("[data-favorite-count]");
+        const footer = popover?.querySelector("[data-favorite-footer]");
+        if (countNode) {
+          countNode.textContent = `${state.items.length} 篇`;
+        }
+        if (footer) {
+          footer.textContent = renderFavoriteFooterText();
+        }
+      } else {
+        renderFavoriteList();
+      }
+    } catch (error) {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.classList.remove("is-loading");
+        button.removeAttribute("aria-busy");
+        if (label) {
+          label.textContent = originalLabel;
+        }
+      }
+      const reason = error?.message ? `：${error.message}` : "";
+      showHeaderToast(`取消收藏失败${reason}`);
+    } finally {
+      favoriteRemovingIds.delete(linkId);
+    }
+  }
+
   function bindFavoriteBrowserInteractions(popover) {
     if (!popover || popover.dataset.favoriteBrowserBound === "1") {
       return;
@@ -1436,6 +1604,14 @@
       if (event.target.closest("[data-favorite-search-clear]")) {
         event.preventDefault();
         clearFavoriteSearch();
+        return;
+      }
+      const removeButton = event.target.closest("[data-favorite-remove]");
+      if (removeButton) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        handleFavoriteRemoveClick(removeButton);
         return;
       }
       if (event.target.closest("[data-favorite-retry]")) {

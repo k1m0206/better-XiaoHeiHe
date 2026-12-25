@@ -509,6 +509,7 @@
     captureExistingApiEntries();
     bindFeedAiCapture();
     bindFeedAwardCapture();
+    bindFeedUnfavouriteCapture();
     bindFeedImageCapture();
     bindHeyboxWebLinkCapture();
     bindTopicSearchCapture();

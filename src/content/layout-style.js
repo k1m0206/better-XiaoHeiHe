@@ -868,6 +868,75 @@
         transform: translateY(-1px);
       }
 
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__row {
+        display: flex;
+        min-width: 0;
+        align-items: stretch;
+        gap: 8px;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__row + .better-post-browser__row {
+        margin-top: 8px;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__row > .better-message-popover__item {
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove {
+        box-sizing: border-box;
+        display: inline-flex;
+        width: 58px;
+        flex: 0 0 58px;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 8px 4px;
+        border: 1px solid #f0d9d9;
+        border-radius: 8px;
+        background: #fffafa;
+        color: #c24b4b;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1.2;
+        transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove:hover:not(:disabled) {
+        border-color: #e39a9a;
+        background: #fff1f1;
+        color: #b3261e;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove:disabled {
+        cursor: wait;
+        opacity: 0.68;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove:focus-visible {
+        outline: 2px solid rgba(39, 117, 209, 0.72);
+        outline-offset: 2px;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove-icon {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.4;
+        stroke-linecap: round;
+      }
+
+      .${FAVORITE_POPOVER_CLASS} .better-post-browser__remove-label {
+        display: block;
+        white-space: nowrap;
+      }
+
       .${FAVORITE_POPOVER_CLASS} .better-message-popover__context {
         display: flex;
         min-width: 0;
@@ -3789,8 +3858,63 @@
         border-color: #9ec6f2;
       }
 
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button {
+        box-sizing: border-box;
+        display: inline-flex;
+        height: 26px;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        margin-left: 6px;
+        margin-right: 2px;
+        padding: 0 9px;
+        border: 1px solid #f0cdcd;
+        border-radius: 13px;
+        background: #fff7f7;
+        color: #c24b4b;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+        transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .bbs-list-content__header:not(.better-ai-summary-header) .better-feed-unfavourite-button {
+        margin-left: auto;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button:hover:not(:disabled) {
+        border-color: #df9c9c;
+        background: #fff0f0;
+        color: #b3261e;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button:focus-visible {
+        outline: 2px solid rgba(39, 117, 209, 0.72);
+        outline-offset: 2px;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button:disabled {
+        cursor: wait;
+        opacity: 0.68;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button__icon {
+        width: 13px;
+        height: 13px;
+        flex: 0 0 auto;
+      }
+
       .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .bbs-list-content__header.better-ai-summary-header .list-cotent__operation-btn,
       .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .bbs-list-content__header.better-ai-summary-header .list-content__operation-btn {
+        margin-left: 4px !important;
+      }
+
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button + .list-cotent__operation-btn,
+      .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-feed-unfavourite-button + .list-content__operation-btn {
         margin-left: 4px !important;
       }
 
@@ -6993,6 +7117,17 @@
 
       .better-favorite-browser__dialog-site[hidden] {
         display: none;
+      }
+
+      /* 站内收藏页：取消标题条吸顶并隐藏返回按钮，同时隐藏回顶按钮，避免覆盖帖子内容 */
+      #page-user-favour .user-favour__header {
+        position: static !important;
+        top: auto !important;
+      }
+
+      #page-user-favour .user-favour__header .page-header__back-btn,
+      #page-user-favour .scroll-list__button-group {
+        display: none !important;
       }
 
       /* 轻提示：复制链接等结果的统一反馈 */
