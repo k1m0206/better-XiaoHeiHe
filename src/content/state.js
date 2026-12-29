@@ -302,6 +302,7 @@
     offset: 0,
     exhausted: false,
     revision: 0,
+    firstPage: null,
     nextPage: null,
     get complete() {
       return this.exhausted || this.items.length >= FAVORITE_MAX_ITEMS;

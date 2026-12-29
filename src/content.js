@@ -510,6 +510,7 @@
     offset: 0,
     exhausted: false,
     revision: 0,
+    firstPage: null,
     nextPage: null,
     get complete() {
       return this.exhausted || this.items.length >= FAVORITE_MAX_ITEMS;
@@ -1881,7 +1882,8 @@
       .${FAVORITE_POPOVER_CLASS} .better-message-popover__body {
         max-height: min(540px, calc(100vh - 112px));
         overflow-y: auto;
-        padding: 10px;
+        padding: 0 10px 10px;
+        scroll-padding-top: 54px;
         background: #f6f8fa;
       }
 
@@ -7762,7 +7764,6 @@
         display: flex;
         position: relative;
         align-items: center;
-        margin-bottom: 8px;
       }
 
       .better-favorite-browser__search-input {
@@ -7868,7 +7869,7 @@
         background: #eef6ff;
       }
 
-      /* 收藏面板：内容 / 收藏夹 / CY 三标签 + 分夹目录 */
+      /* 搜索区盖住整个滚动区域的顶部，避免卡片从输入框四周透出。 */
       .better-favorite-browser__head {
         position: sticky;
         top: 0;
@@ -7876,8 +7877,9 @@
         display: flex;
         flex-direction: column;
         gap: 10px;
-        padding: 2px 0 10px;
-        background: #fff;
+        margin: 0 -10px;
+        padding: 10px;
+        background: #f6f8fa;
       }
 
       .better-favorite-browser__tabs {
@@ -16244,12 +16246,19 @@
       return favoriteFoldersCache;
     }
 
-    const page = await readFavoritePage(true);
+    const store = favoriteItemStore;
+    if (!store.firstPage) {
+      store.firstPage = readFavoritePage(true).finally(() => { store.firstPage = null; });
+    }
+    const page = await store.firstPage;
     favoriteFoldersCache = buildFavoriteFolderList(page.items, page.folders, page.total);
     return favoriteFoldersCache;
   }
 
   function ensureAllFavoriteItems() {
+    if (favoriteItemStore.firstPage) {
+      return favoriteItemStore.firstPage.then(() => ensureAllFavoriteItems());
+    }
     if (favoriteItemStore.complete) {
       return Promise.resolve(favoriteItemStore);
     }
@@ -16361,17 +16370,6 @@
     return scored
       .sort((left, right) => (right.titleHits - left.titleHits) || (left.index - right.index))
       .map((entry) => entry.item);
-  }
-
-  // 在收藏夹内做本地模糊搜索：先补全分页，避免因为分页未加载而漏掉结果。
-  function searchFavoriteItems(folderId, query) {
-    const keywords = splitSearchKeywords(query);
-    return loadFavoriteItems(folderId).then((items) => {
-      if (!keywords.length) {
-        return items;
-      }
-      return rankFavoriteSearchResults(items, keywords);
-    });
   }
 
   // ---------------------------------------------------------------------------
@@ -16543,7 +16541,7 @@
     const state = favoriteBrowserState;
     return `
       <div class="better-favorite-browser__search">
-        <input class="better-favorite-browser__search-input" type="search" data-favorite-search="1"
+        <input class="better-favorite-browser__search-input" type="text" role="searchbox" enterkeyhint="search" data-favorite-search="1"
           placeholder="${escapeHtml(placeholder)}" aria-label="${escapeHtml(placeholder)}" autocomplete="off" spellcheck="false"
           value="${escapeHtml(state.query)}">
         <button type="button" class="better-favorite-browser__search-clear" data-favorite-search-clear="1" aria-label="清除搜索"${state.query ? "" : " hidden"}>×</button>
@@ -16686,7 +16684,8 @@
     }
     if (!state.items.length) {
       if (state.query) {
-        return renderFavoriteStateCard("没有匹配内容", { hint: "试试更短的关键词，或切换到其他分类。" });
+        return renderFavoriteStateCard("没有匹配内容", { hint: favoriteItemStore.exhausted
+          ? "试试更短的关键词。" : `已搜索最近 ${favoriteItemStore.items.length} 条收藏，更早的内容请前往站内收藏页。` });
       }
       if (state.tab === FAVORITE_TAB_IDS.FOLDERS) {
         return renderFavoriteStateCard("这个收藏夹还没有帖子");
@@ -16715,8 +16714,9 @@
     if (state.tab === FAVORITE_TAB_IDS.FOLDERS && state.folderView === "list") {
       return state.foldersLoading ? "正在加载收藏夹" : "";
     }
-    if (state.error && state.items.length) {
-      return "加载失败，继续下滑可重试";
+    if (state.error) {
+      if (!state.items.length) return "";
+      return state.query ? "搜索未完成，按回车重试" : "加载失败，继续下滑可重试";
     }
     if (state.searching) {
       return "正在搜索…";
@@ -16725,7 +16725,7 @@
       return "正在加载更多…";
     }
     if (state.query) {
-      return `共 ${state.items.length} 条匹配结果`;
+      return state.items.length ? `共 ${state.items.length} 条匹配结果` : "";
     }
     if (state.hasMore) {
       return "继续下滑加载更多";
@@ -16752,12 +16752,12 @@
     const list = popover?.querySelector("[data-favorite-list]");
     const footer = popover?.querySelector("[data-favorite-footer]");
     const countNode = popover?.querySelector("[data-favorite-count]");
-    const clearButton = popover?.querySelector("[data-favorite-search-clear]");
-    if (clearButton) {
-      clearButton.hidden = !state.query;
-    }
     if (countNode) {
-      countNode.textContent = state.items.length ? `${state.items.length} 篇` : "";
+      let summary = `${state.items.length} 篇`;
+      if (state.searching) summary = "正在搜索…";
+      else if (state.query && state.error) summary = "搜索未完成";
+      else if (state.loading && !state.items.length) summary = "正在加载…";
+      if (countNode.textContent !== summary) countNode.textContent = summary;
     }
     if (!list) {
       return;
@@ -17128,7 +17128,7 @@
     return FAVORITE_ALL_FOLDER_ID;
   }
 
-  function applyFavoriteSearch(query) {
+  async function applyFavoriteSearch(query) {
     const state = favoriteBrowserState;
     const scopeFolderId = getFavoriteSearchScopeFolderId();
     const keywords = splitSearchKeywords(query);
@@ -17136,6 +17136,7 @@
     state.query = keywords.length ? String(query || "") : "";
     state.loading = false;
     state.error = "";
+    setFavoriteScrollTop(0);
 
     if (!keywords.length) {
       state.searching = false;
@@ -17151,30 +17152,32 @@
       });
     }
 
-    state.searching = true;
+    // 立即展示已加载的匹配项，避免补充分页期间仍显示上一个关键词的结果。
+    state.hasMore = false;
+    state.searching = Boolean(favoriteItemStore.firstPage) || !favoriteItemStore.complete;
+    state.items = rankFavoriteSearchResults(getFavoriteFolderItems(scopeFolderId), keywords);
     renderFavoriteList();
-    return searchFavoriteItems(scopeFolderId, state.query)
-      .then((items) => {
-        if (token !== favoriteBrowserRequestToken) {
-          return;
-        }
-        state.searching = false;
-        state.items = items;
-        state.hasMore = false;
-        renderFavoriteList();
-      })
-      .catch((error) => {
-        if (token !== favoriteBrowserRequestToken) {
-          return;
-        }
-        state.searching = false;
-        state.error = error?.message || "搜索失败";
-        renderFavoriteList();
-      });
+    if (!state.searching) return;
+    try {
+      await ensureAllFavoriteItems();
+    } catch (error) {
+      if (token !== favoriteBrowserRequestToken) return;
+      state.error = error?.message || "搜索失败";
+    }
+    if (token !== favoriteBrowserRequestToken) return;
+    state.searching = false;
+    state.items = rankFavoriteSearchResults(getFavoriteFolderItems(scopeFolderId), keywords);
+    renderFavoriteList();
   }
 
   function scheduleFavoriteSearchInput(query) {
     window.clearTimeout(favoriteSearchTimer);
+    if (!query) {
+      if (favoriteBrowserState.query) applyFavoriteSearch("");
+      return;
+    }
+    // 在防抖等待期间，上一轮搜索也不能回写列表。
+    if (favoriteBrowserState.searching) ++favoriteBrowserRequestToken;
     favoriteSearchTimer = window.setTimeout(() => applyFavoriteSearch(query), FAVORITE_SEARCH_DEBOUNCE);
   }
 
@@ -17185,12 +17188,20 @@
     if (input) {
       input.value = "";
     }
+    const clearButton = popover?.querySelector("[data-favorite-search-clear]");
+    if (clearButton) clearButton.hidden = true;
     applyFavoriteSearch("");
     input?.focus();
   }
 
   function retryFavoriteBrowser() {
     const state = favoriteBrowserState;
+    if (state.query) {
+      const input = ensureFavoritePopover()?.querySelector("[data-favorite-search]");
+      input?.focus();
+      window.clearTimeout(favoriteSearchTimer);
+      return applyFavoriteSearch(input?.value ?? state.query);
+    }
     if (state.tab === FAVORITE_TAB_IDS.CY) {
       return refreshFavoriteCy();
     }
@@ -17430,7 +17441,11 @@
       }
     });
 
-    popover.addEventListener("input", (event) => {
+    // 输入法选字时保留原列表，确认后再搜索。部分浏览器会在 compositionend 后再发一次 input。
+    popover.addEventListener("compositionstart", (event) => {
+      if (event.target.matches?.("[data-favorite-search]")) window.clearTimeout(favoriteSearchTimer);
+    });
+    function handleSearchInput(event) {
       const target = event.target instanceof Element ? event.target : null;
       const input = target?.closest("[data-favorite-search]");
       if (!input) {
@@ -17440,13 +17455,15 @@
       if (clearButton) {
         clearButton.hidden = !input.value;
       }
-      scheduleFavoriteSearchInput(input.value || "");
-    });
+      if (!event.isComposing) scheduleFavoriteSearchInput(input.value);
+    }
+    popover.addEventListener("compositionend", handleSearchInput);
+    popover.addEventListener("input", handleSearchInput);
 
     popover.addEventListener("keydown", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       const input = target?.closest("[data-favorite-search]");
-      if (!input) {
+      if (!input || event.isComposing || event.keyCode === 229) {
         return;
       }
       if (event.key === "Enter") {
