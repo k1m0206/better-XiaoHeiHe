@@ -22,7 +22,7 @@ AI 总结设置包括是否开启 AI、服务商类型、Base URL、模型、总
 
 ## 网络请求
 
-插件会请求以下小黑盒接口以展示评论预览：
+插件使用以下小黑盒接口读取社区内容、消息和收藏，并提交用户主动触发的操作。
 
 ```text
 https://api.xiaoheihe.cn/bbs/app/link/tree
@@ -32,10 +32,14 @@ https://api.xiaoheihe.cn/bbs/app/comment/support
 https://api.xiaoheihe.cn/bbs/app/profile/award/link
 https://api.xiaoheihe.cn/bbs/app/user/message
 https://api.xiaoheihe.cn/bbs/app/feeds
+https://api.xiaoheihe.cn/bbs/web/profile/favours
+https://api.xiaoheihe.cn/bbs/app/link/favour
 https://api.xiaoheihe.cn/bbs/app/comment/create
 ```
 
-请求仅用于获取当前首页帖子对应的评论数据、楼中楼回复、评论表情图片映射、获取 AI 总结和小黑盒表情短码，以及向小黑盒提交用户主动触发的点赞、评论或回复操作。
+插件通过这些接口获取帖子、评论、楼中楼回复、表情映射、消息和收藏，并向小黑盒提交用户主动触发的点赞、评论、回复或取消收藏操作。
+
+收藏弹窗会分页读取当前账号的收藏。搜索关键词仅用于浏览器内的匹配。点击取消收藏时，浏览器会使用当前登录状态向小黑盒提交帖子 ID 和取消收藏操作，更新该账号的收藏列表。
 
 如果用户配置并使用 AI 总结功能，插件还会请求用户配置的接口：
 
