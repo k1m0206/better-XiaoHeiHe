@@ -42,14 +42,28 @@
     });
   }
 
-  function bindFeedAwardCapture() {
-    if (feedAwardCaptureBound) {
+  function bindFeedActionCapture() {
+    if (feedActionCaptureBound) {
       return;
     }
 
-    feedAwardCaptureBound = true;
+    feedActionCaptureBound = true;
     document.addEventListener("click", (event) => {
       if (!(event.target instanceof Element)) {
+        return;
+      }
+
+      const removeButton = event.target.closest(".better-feed-unfavourite-button");
+      if (removeButton) {
+        // 在站点路由处理点击前截断，复用中的节点必须仍指向按钮对应的帖子。
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const item = removeButton.closest(FEED_ITEM_SELECTOR);
+        const id = item && getLinkIdFromItem(item);
+        if (isUserFavourPage() && id
+          && indexedFeedIds.get(item) === id && removeButton.dataset.favoriteRemove === id) {
+          removeFavoritePost(id, event);
+        }
         return;
       }
 
@@ -396,7 +410,9 @@
     let row = item.closest(`.${ROW_CLASS}`);
     if (previousId !== linkId) detachFeedItem(item);
     if (!linkId) {
+      item.querySelector(".better-feed-unfavourite-button")?.remove();
       if (previousId && row) {
+        delete row.dataset.removedFavoriteId;
         row.querySelector(`.${PREVIEW_CLASS}`)?.remove();
         row.hidden = false;
         row.style.display = "";
@@ -430,6 +446,7 @@
     const changed = previousId !== linkId || !preview;
     if (changed || !item.querySelector(".better-ai-summary-button")) ensureAiSummaryButton(item);
     if (changed || !item.querySelector(".better-link-publish-time")) setFeedItemPublishTime(item, state?.linkCreateAt);
+    ensureFeedUnfavouriteButton(item, linkId);
     if (changed) observeRowHeight(row, item);
     if (!preview) {
       preview = document.createElement("aside");

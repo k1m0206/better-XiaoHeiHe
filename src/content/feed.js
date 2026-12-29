@@ -570,7 +570,10 @@
       return;
     }
 
-    const shouldHide = shouldHideFeedItem(item);
+    if (row.dataset.removedFavoriteId && (!isUserFavourPage() || row.dataset.removedFavoriteId !== getLinkIdFromItem(item))) {
+      delete row.dataset.removedFavoriteId;
+    }
+    const shouldHide = Boolean(row.dataset.removedFavoriteId) || shouldHideFeedItem(item);
     row.hidden = shouldHide;
     row.style.display = shouldHide ? "none" : "";
   }
@@ -641,10 +644,35 @@
       button.title = "AI 总结";
       button.setAttribute("aria-label", "AI 总结");
       button.textContent = "AI";
-      operationButton.insertAdjacentElement("beforebegin", button);
+      (header.querySelector(".better-feed-unfavourite-button") || operationButton).insertAdjacentElement("beforebegin", button);
     }
     const linkId = getLinkIdFromItem(item);
     setAiButtonComplete(button, Boolean(linkId && aiSummaryCache.has(linkId)));
+  }
+
+  function ensureFeedUnfavouriteButton(item, linkId) {
+    let button = item.querySelector(".better-feed-unfavourite-button");
+    if (!isUserFavourPage()) {
+      button?.remove();
+      return;
+    }
+    const header = item.querySelector(".bbs-list-content__header");
+    const operationButton = header?.querySelector(".list-cotent__operation-btn, .list-content__operation-btn");
+    if (!operationButton) {
+      button?.remove();
+      return;
+    }
+
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "better-favorite-remove better-feed-unfavourite-button";
+      button.setAttribute("aria-label", "取消收藏");
+      button.innerHTML = renderFavoriteRemoveIcon();
+      operationButton.insertAdjacentElement("beforebegin", button);
+    }
+    button.dataset.favoriteRemove = linkId;
+    setFavoriteRemoveBusy(button, pendingFavoriteRemovals.has(linkId));
   }
 
   function syncAiSummaryButtons() {

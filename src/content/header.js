@@ -69,6 +69,7 @@
       <div class="better-message-popover__header">
         <div class="better-message-popover__title">
           <strong>收藏</strong>
+          <span class="better-favorite-browser__breadcrumb-count" data-favorite-count></span>
         </div>
         <a class="better-favorite-popover__all-link" href="/app/user/favour/content" target="_blank" rel="noopener noreferrer" title="在新标签页打开站内收藏页">
           站内收藏页

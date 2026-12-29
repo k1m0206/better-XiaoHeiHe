@@ -313,6 +313,7 @@
       limit
     }), {
       credentials: "include",
+      signal: AbortSignal.timeout(15000),
       headers: {
         accept: "application/json"
       }
@@ -326,7 +327,7 @@
         throw new Error(data?.message || data?.msg || data?.error || "收藏查询失败");
       }
       const rawItems = data?.result?.links || data?.result?.list || data?.result || data?.links || [];
-      const list = Array.isArray(rawItems) ? rawItems : [];
+      const list = Array.isArray(rawItems) ? rawItems.slice(0, limit) : [];
       return {
         items: list.map((item) => normalizeFavoriteItem(item)).filter(Boolean),
         rawCount: list.length,
@@ -337,40 +338,61 @@
     });
   }
 
-  function loadFavoriteFolders(options = {}) {
-    if (favoriteFoldersCache && options.force !== true) {
-      return Promise.resolve(favoriteFoldersCache);
-    }
-
-    return fetchFavoritePage({ offset: 0, limit: FAVORITE_PAGE_LIMIT }).then((page) => {
-      if (!favoriteItemStore.complete) {
-        mergeFavoriteItems(page.items);
-        favoriteItemStore.offset = Math.max(favoriteItemStore.offset, page.rawCount);
-        if (!page.hasMore || !page.rawCount || !page.items.length) {
-          favoriteItemStore.complete = true;
-        }
+  // 取消收藏会使后续页前移。只重新读取过期的列表，写请求不自动重试。
+  async function readFavoritePage(firstPage = false, targetOffset = Infinity) {
+    const store = favoriteItemStore;
+    while (true) {
+      if (pendingFavoriteRemovals.size) {
+        await Promise.allSettled(pendingFavoriteRemovals.values());
+        continue;
       }
-      const folders = buildFavoriteFolderList(page.items, page.folders, page.total);
-      favoriteFoldersCache = folders;
-      return folders;
-    });
+      if (!firstPage && (store.complete || store.offset >= targetOffset)) return;
+      const revision = store.revision;
+      const offset = firstPage ? 0 : store.offset;
+      const limit = firstPage ? FAVORITE_PAGE_LIMIT : Math.min(
+        FAVORITE_PAGE_LIMIT, FAVORITE_MAX_ITEMS - store.items.length, targetOffset - offset
+      );
+      const page = await fetchFavoritePage({ offset, limit });
+      if (revision !== store.revision || pendingFavoriteRemovals.size) continue;
+
+      // 重新打开弹层时校对首屏，顺序未变即可复用已经加载的后续页。
+      if (firstPage) {
+        const samePrefix = page.items.every((item, index) => store.items[index]?.id === item.id);
+        if (samePrefix && (page.hasMore || store.items.length === page.items.length) && store.offset >= page.rawCount) {
+          if (!page.hasMore) store.exhausted = true;
+          return page;
+        }
+        store.revision += 1;
+        store.items = [];
+      }
+      const seen = new Set(store.items.map((item) => item.id));
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        store.items.push(item);
+      }
+      store.offset = offset + page.rawCount;
+      store.exhausted = !page.hasMore || !page.items.length;
+      return page;
+    }
   }
 
-  function mergeFavoriteItems(items) {
-    const seen = new Set(favoriteItemStore.items.map((item) => item.id));
-    (Array.isArray(items) ? items : []).forEach((item) => {
-      if (!item || seen.has(item.id)) {
-        return;
-      }
-      seen.add(item.id);
-      favoriteItemStore.items.push(item);
-    });
-
-    if (favoriteItemStore.items.length >= FAVORITE_MAX_ITEMS) {
-      // 达到本地缓存上限后不再翻页，搜索范围以已缓存的帖子为准。
-      favoriteItemStore.items = favoriteItemStore.items.slice(0, FAVORITE_MAX_ITEMS);
-      favoriteItemStore.complete = true;
+  function loadNextFavoritePage(targetOffset) {
+    const store = favoriteItemStore;
+    if (!store.nextPage) {
+      store.nextPage = readFavoritePage(false, targetOffset).finally(() => { store.nextPage = null; });
     }
+    return store.nextPage;
+  }
+
+  async function loadFavoriteFolders(options = {}) {
+    if (favoriteFoldersCache && options.force !== true) {
+      return favoriteFoldersCache;
+    }
+
+    const page = await readFavoritePage(true);
+    favoriteFoldersCache = buildFavoriteFolderList(page.items, page.folders, page.total);
+    return favoriteFoldersCache;
   }
 
   function ensureAllFavoriteItems() {
@@ -384,26 +406,15 @@
       return favoriteAllItemsPromise;
     }
 
-    favoriteItemStore.loading = true;
     favoriteAllItemsPromise = Promise.resolve().then(async () => {
       try {
         for (let page = 0; page < FAVORITE_MAX_PAGES; page += 1) {
           if (favoriteItemStore.complete) {
             break;
           }
-          const payload = await fetchFavoritePage({
-            offset: favoriteItemStore.offset,
-            limit: FAVORITE_PAGE_LIMIT
-          });
-          mergeFavoriteItems(payload.items);
-          favoriteItemStore.offset += payload.rawCount;
-          if (!payload.hasMore || !payload.items.length) {
-            favoriteItemStore.complete = true;
-            break;
-          }
+          await loadNextFavoritePage();
         }
       } finally {
-        favoriteItemStore.loading = false;
         favoriteAllItemsPromise = null;
       }
       return favoriteItemStore;
@@ -418,28 +429,13 @@
     }
 
     const targetOffset = Math.max(1, Number(pageCount) || 1) * FAVORITE_PAGE_LIMIT;
-    favoriteItemStore.loading = true;
     favoriteInitialItemsPromise = Promise.resolve().then(async () => {
       while (!favoriteItemStore.complete && favoriteItemStore.offset < targetOffset) {
-        const payload = await fetchFavoritePage({
-          offset: favoriteItemStore.offset,
-          limit: FAVORITE_PAGE_LIMIT
-        });
-        mergeFavoriteItems(payload.items);
-        favoriteItemStore.offset += payload.rawCount;
-        if (!payload.hasMore || !payload.rawCount || !payload.items.length) {
-          favoriteItemStore.complete = true;
-          break;
-        }
-        favoriteBrowserState.items = getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID);
-        favoriteBrowserState.hasMore = !favoriteItemStore.complete;
-        if (!favoriteBrowserState.query) {
-          renderFavoriteList();
-        }
+        await loadNextFavoritePage(targetOffset);
+        if (!favoriteBrowserState.query) syncFavoriteContentRows();
       }
       return favoriteItemStore;
     }).finally(() => {
-      favoriteItemStore.loading = false;
       favoriteInitialItemsPromise = null;
     });
 
@@ -451,6 +447,41 @@
       return favoriteItemStore.items.slice();
     }
     return favoriteItemStore.items.filter((item) => item.folderId === folderId);
+  }
+
+  function removeFavoriteItemLocally(id) {
+    const store = favoriteItemStore;
+    const state = favoriteBrowserState;
+    store.revision += 1;
+    const index = store.items.findIndex((item) => item.id === id);
+    const removed = store.items[index];
+    if (removed) {
+      store.items.splice(index, 1);
+      // 只有已读范围内的帖子被删除时，下一页的起点才需要回退。
+      store.offset = Math.max(0, store.offset - 1);
+    }
+    state.items = state.items.filter((item) => item.id !== id);
+    state.hasMore = !state.query && getFavoriteSearchScopeFolderId() === FAVORITE_ALL_FOLDER_ID && !store.complete;
+    const folders = new Set([...(favoriteFoldersCache || []), ...state.folders]);
+    for (const folder of folders) {
+      if (folder.id === FAVORITE_ALL_FOLDER_ID || (removed?.folderId && folder.id === removed.folderId)) {
+        folder.count = Math.max(0, (Number(folder.count) || 0) - 1);
+      }
+    }
+
+    if (isUserFavourPage()) {
+      forEachFeedItem(id, (item) => {
+        const row = item.closest(`.${ROW_CLASS}`);
+        if (!row) return;
+        row.dataset.removedFavoriteId = id;
+        applyFeedItemKeywordFilter(row, item);
+      });
+    }
+    const popover = document.querySelector(`.${FAVORITE_POPOVER_CLASS}`);
+    if (popover) {
+      popover.querySelector(`[data-post-browser-row="${id}"]`)?.remove();
+      renderFavoriteList({ keepRows: state.items.length > 0 });
+    }
   }
 
   // 读取某个收藏夹下的全部帖子（必要时补全分页），供搜索使用。
@@ -499,7 +530,7 @@
     const avatar = item.authorAvatar || "";
     const fallback = item.authorAvatarFallback || Array.from(author || "作")[0] || "作";
     const title = item.title || "未命名帖子";
-    return `
+    const cardHtml = `
       <a class="better-message-popover__item better-post-browser__item${animateIndex >= 0 ? " better-message-popover__item--enter" : ""}"
         href="/app/bbs/link/${escapeHtml(item.id)}"
         target="_blank"
@@ -531,6 +562,34 @@
           <div class="better-message-popover__media-row">${options.metaHtml || ""}</div>
         </div>
       </a>
+    `;
+    if (!options.actionHtml) {
+      return cardHtml;
+    }
+    return `
+      <div class="better-post-browser__row" role="listitem" data-post-browser-row="${escapeHtml(item.id)}">
+        ${cardHtml}
+        ${options.actionHtml}
+      </div>
+    `;
+  }
+
+  function renderFavoriteRemoveIcon() {
+    return `
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path fill-rule="evenodd" d="M5 5a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v15.5a1 1 0 0 1-1.5.87L12 18.2l-5.5 3.17A1 1 0 0 1 5 20.5ZM9.5 8.5a1 1 0 0 0 0 2h5a1 1 0 0 0 0-2Z"/>
+      </svg>
+    `;
+  }
+
+  function renderFavoriteRemoveButton(item) {
+    const busy = pendingFavoriteRemovals.has(item.id);
+    const title = item.title || "未命名帖子";
+    return `
+      <button type="button" class="better-favorite-remove" data-favorite-remove="${escapeHtml(item.id)}"
+        aria-label="${escapeHtml(`取消收藏：${title}`)}"${busy ? ' disabled aria-busy="true"' : ""}>
+        ${renderFavoriteRemoveIcon()}
+      </button>
     `;
   }
 
@@ -782,10 +841,12 @@
     }
 
     const animateFrom = Number.isFinite(options.animateFrom) ? Math.max(0, options.animateFrom) : state.items.length;
-    return state.items.map((item, index) => renderPostBrowserItem(item, {
+    const start = options.start || 0;
+    return state.items.slice(start).map((item, index) => renderPostBrowserItem(item, {
       openTarget: "favorite",
-      animateIndex: index >= animateFrom ? index - animateFrom : -1,
-      metaHtml: renderFavoriteItemMeta(item)
+      animateIndex: index + start >= animateFrom ? index + start - animateFrom : -1,
+      metaHtml: renderFavoriteItemMeta(item),
+      actionHtml: renderFavoriteRemoveButton(item)
     })).join("");
   }
 
@@ -814,6 +875,9 @@
     }
     if (state.hasMore) {
       return "继续下滑加载更多";
+    }
+    if (!favoriteItemStore.exhausted && favoriteItemStore.items.length >= FAVORITE_MAX_ITEMS) {
+      return `已显示最近 ${FAVORITE_MAX_ITEMS} 条，更多内容请前往站内收藏页`;
     }
     return state.items.length ? "没有更多收藏了" : "";
   }
@@ -845,12 +909,29 @@
       return;
     }
 
-    list.innerHTML = renderFavoritePostsList(options);
+    if (options.append && list.firstElementChild?.hasAttribute("data-post-browser-row")) {
+      const start = list.childElementCount;
+      if (start < state.items.length) {
+        list.insertAdjacentHTML("beforeend", renderFavoritePostsList({ start, animateFrom: start }));
+      }
+    } else if (!options.keepRows) {
+      list.innerHTML = renderFavoritePostsList(options);
+    }
 
     if (footer) {
       footer.textContent = renderFavoriteFooterText();
     }
     syncFavoriteDialogFocus();
+  }
+
+  // 翻页和补位时只插入新增的帖子，保留已加载的图片、焦点和滚动位置。
+  function syncFavoriteContentRows() {
+    const state = favoriteBrowserState;
+    const items = getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID);
+    const append = state.items.every((item, index) => item === items[index]);
+    state.items = items;
+    state.hasMore = !favoriteItemStore.complete;
+    renderFavoriteList({ append });
   }
 
   function renderFavoriteBrowser() {
@@ -973,51 +1054,32 @@
     }
   }
 
-  function refreshFavoriteContent() {
+  async function refreshFavoriteContent() {
     const state = favoriteBrowserState;
     const token = ++favoriteBrowserRequestToken;
     state.loading = true;
     state.error = "";
     renderFavoriteList();
 
-    return loadFavoriteFolders({ force: true }).then((folders) => {
-      if (token !== favoriteBrowserRequestToken) {
-        return;
-      }
+    try {
+      const folders = await loadFavoriteFolders({ force: true });
+      if (token !== favoriteBrowserRequestToken) return;
       state.folders = folders;
       state.foldersLoaded = true;
       state.foldersLoading = false;
-      state.loading = false;
       state.loaded = true;
-      state.error = "";
-      state.items = getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID);
-      state.hasMore = !favoriteItemStore.complete;
-      renderFavoriteList({ animateFrom: 0 });
-      if (favoriteItemStore.offset >= FAVORITE_INITIAL_PAGE_COUNT * FAVORITE_PAGE_LIMIT || favoriteItemStore.complete) {
-        return undefined;
+      if (favoriteItemStore.offset < FAVORITE_INITIAL_PAGE_COUNT * FAVORITE_PAGE_LIMIT && !favoriteItemStore.complete) {
+        syncFavoriteContentRows();
+        await loadFavoriteItemsThroughPage(FAVORITE_INITIAL_PAGE_COUNT);
       }
-
-      state.loading = true;
-      renderFavoriteList();
-      return loadFavoriteItemsThroughPage(FAVORITE_INITIAL_PAGE_COUNT);
-    }).catch((error) => {
-      if (token !== favoriteBrowserRequestToken) {
-        return;
+    } catch (error) {
+      if (token === favoriteBrowserRequestToken) state.error = error?.message || "收藏加载失败";
+    } finally {
+      if (token === favoriteBrowserRequestToken) {
+        state.loading = false;
+        syncFavoriteContentRows();
       }
-      state.loading = false;
-      state.error = error?.message || "收藏加载失败";
-      state.items = getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID);
-      state.hasMore = !favoriteItemStore.complete;
-      renderFavoriteList();
-    }).finally(() => {
-      if (token !== favoriteBrowserRequestToken) {
-        return;
-      }
-      state.loading = false;
-      state.items = getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID);
-      state.hasMore = !favoriteItemStore.complete;
-      renderFavoriteList();
-    });
+    }
   }
 
   function refreshFavoriteFolders(options = {}) {
@@ -1138,13 +1200,7 @@
     const task = folderId === FAVORITE_ALL_FOLDER_ID
       ? (favoriteItemStore.items.length
         ? Promise.resolve(getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID))
-        : fetchFavoritePage({ offset: 0, limit: FAVORITE_PAGE_LIMIT }).then((payload) => {
-          mergeFavoriteItems(payload.items);
-          if (!payload.hasMore || !payload.items.length) {
-            favoriteItemStore.complete = true;
-          }
-          return getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID);
-        }))
+        : loadNextFavoritePage().then(() => getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID)))
       : loadFavoriteItems(folderId);
 
     return task
@@ -1188,23 +1244,16 @@
 
     const state = favoriteBrowserState;
     const token = favoriteBrowserRequestToken;
-    const previousCount = state.items.length;
     state.loading = true;
-    renderFavoriteList();
-    return fetchFavoritePage({ offset: favoriteItemStore.offset, limit: FAVORITE_PAGE_LIMIT })
-      .then((payload) => {
+    renderFavoriteList({ keepRows: state.items.length > 0 });
+    return loadNextFavoritePage()
+      .then(() => {
         if (token !== favoriteBrowserRequestToken) {
           return;
         }
-        mergeFavoriteItems(payload.items);
-        favoriteItemStore.offset += payload.rawCount;
-        if (!payload.hasMore || !payload.rawCount || !payload.items.length) {
-          favoriteItemStore.complete = true;
-        }
+        state.error = "";
         state.loading = false;
-        state.items = getFavoriteFolderItems(FAVORITE_ALL_FOLDER_ID);
-        state.hasMore = !favoriteItemStore.complete;
-        renderFavoriteList({ animateFrom: previousCount });
+        syncFavoriteContentRows();
       })
       .catch((error) => {
         if (token !== favoriteBrowserRequestToken) {
@@ -1229,18 +1278,25 @@
     const state = favoriteBrowserState;
     const scopeFolderId = getFavoriteSearchScopeFolderId();
     const keywords = splitSearchKeywords(query);
-    state.query = String(query || "");
+    const token = ++favoriteBrowserRequestToken;
+    state.query = keywords.length ? String(query || "") : "";
+    state.loading = false;
     state.error = "";
 
     if (!keywords.length) {
       state.searching = false;
       state.items = getFavoriteFolderItems(scopeFolderId);
       state.hasMore = scopeFolderId === FAVORITE_ALL_FOLDER_ID && !favoriteItemStore.complete;
+      if (state.hasMore && !state.items.length) return refreshFavoriteContent();
       renderFavoriteList();
-      return Promise.resolve();
+      // 清空关键词后，尚未结束的搜索只能补充缓存，不能覆盖当前列表。
+      const pending = favoriteAllItemsPromise || favoriteItemStore.nextPage;
+      if (!pending || scopeFolderId !== FAVORITE_ALL_FOLDER_ID) return Promise.resolve();
+      return pending.catch(() => {}).then(() => {
+        if (token === favoriteBrowserRequestToken) syncFavoriteContentRows();
+      });
     }
 
-    const token = ++favoriteBrowserRequestToken;
     state.searching = true;
     renderFavoriteList();
     return searchFavoriteItems(scopeFolderId, state.query)
@@ -1421,6 +1477,72 @@
     }, true);
   }
 
+  function setFavoriteRemoveBusy(button, busy) {
+    if (!button || button.disabled === busy) return;
+    button.disabled = busy;
+    if (busy) button.setAttribute("aria-busy", "true");
+    else button.removeAttribute("aria-busy");
+  }
+
+  function syncFavoriteRemoveButtons(id, busy) {
+    forEachFeedItem(id, (item) => {
+      setFavoriteRemoveBusy(item.querySelector(".better-feed-unfavourite-button"), busy);
+    });
+    const button = document.querySelector(`.${FAVORITE_POPOVER_CLASS} [data-favorite-remove="${id}"]`);
+    setFavoriteRemoveBusy(button, busy);
+  }
+
+  async function requestFavoriteRemoval(id) {
+    const response = await runAfterIdentityCookiesRestored(() => fetch(buildFavourToggleApiUrl(), {
+      method: "POST",
+      credentials: "include",
+      signal: AbortSignal.timeout(15000),
+      headers: { accept: "application/json" },
+      body: new URLSearchParams({ favour_type: "2", link_id: id, favour: "0" })
+    }));
+    const data = await response.json().catch((error) => {
+      if (error.name === "TimeoutError" || error.name === "AbortError") throw error;
+      return null;
+    });
+    if (!response.ok || data?.status !== "ok") {
+      const message = data?.msg || data?.message || data?.error;
+      throw new Error(typeof message === "string" && message.trim()
+        ? message.trim() : response.ok ? "服务器未确认操作" : `HTTP ${response.status}`);
+    }
+  }
+
+  async function removeFavoritePost(id, event) {
+    if (!event.isTrusted || !id || !LINK_ID_REGEXP.test(id) || pendingFavoriteRemovals.has(id)) return;
+
+    // 响应很快时，下一行已移动到原点击位置。防止双击顺带取消下一帖。
+    if (event.detail > 0) {
+      const { timeStamp, clientX, clientY } = event;
+      const previous = lastFavoriteRemoveClick;
+      lastFavoriteRemoveClick = { id, timeStamp, clientX, clientY };
+      if (previous && timeStamp - previous.timeStamp < 450
+        && Math.hypot(clientX - previous.clientX, clientY - previous.clientY) <= 8) return;
+    }
+
+    const request = requestFavoriteRemoval(id);
+    pendingFavoriteRemovals.set(id, request);
+    syncFavoriteRemoveButtons(id, true);
+    try {
+      await request;
+    } catch (error) {
+      if (lastFavoriteRemoveClick?.id === id) lastFavoriteRemoveClick = null;
+      showHeaderToast(error?.name === "TimeoutError" || error?.name === "AbortError"
+        ? "取消收藏超时，请刷新确认收藏状态"
+        : `取消收藏失败：${error.message || "请稍后再试"}`);
+      return;
+    } finally {
+      pendingFavoriteRemovals.delete(id);
+      syncFavoriteRemoveButtons(id, false);
+    }
+
+    removeFavoriteItemLocally(id);
+    showHeaderToast("已取消收藏");
+  }
+
   function bindFavoriteBrowserInteractions(popover) {
     if (!popover || popover.dataset.favoriteBrowserBound === "1") {
       return;
@@ -1436,6 +1558,16 @@
       if (event.target.closest("[data-favorite-search-clear]")) {
         event.preventDefault();
         clearFavoriteSearch();
+        return;
+      }
+      const removeButton = event.target.closest("[data-favorite-remove]");
+      if (removeButton) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const id = removeButton.dataset.favoriteRemove;
+        if (favoriteBrowserState.items.some((item) => item.id === id)) {
+          removeFavoritePost(id, event);
+        }
         return;
       }
       if (event.target.closest("[data-favorite-retry]")) {

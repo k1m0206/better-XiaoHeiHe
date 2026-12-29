@@ -127,6 +127,7 @@
   const COMMENT_UPLOAD_CALLBACK_API_PATH = "/bbs/app/api/qcloud/cos/upload/callback/v2";
   const LINK_AWARD_API_PATH = "/bbs/app/profile/award/link";
   const FAVOUR_LIST_API_PATH = "/bbs/web/profile/favours";
+  const FAVOUR_TOGGLE_API_PATH = "/bbs/app/link/favour";
   const MESSAGE_API_PATH = "/bbs/app/user/message";
   const EMOJI_API_PATH = "/bbs/app/api/emojis/list";
   const FEEDS_API_PATH = "/bbs/app/feeds";
@@ -235,6 +236,8 @@
   let favoriteFoldersCache = null;
   let favoriteAllItemsPromise = null;
   let favoriteInitialItemsPromise = null;
+  const pendingFavoriteRemovals = new Map();
+  let lastFavoriteRemoveClick = null;
   let favoriteDialogOutsideClickBound = false;
   let headerToastTimer = null;
   let browseHistoryReady = false;
@@ -244,7 +247,7 @@
   let headerSearchHistoryOutsideClickBound = false;
   let headerMoreMenuOutsideClickBound = false;
   let feedAiCaptureBound = false;
-  let feedAwardCaptureBound = false;
+  let feedActionCaptureBound = false;
   let feedImageCaptureBound = false;
   let heyboxWebLinkCaptureBound = false;
   let homeFeedFocusRefreshGuardBound = false;
@@ -293,12 +296,16 @@
       items: []
     }
   };
-  // 收藏接口返回的帖子缓存；complete 表示已经翻到最后一页，搜索只依赖它。
+  // exhausted 表示服务端没有下一页。达到缓存上限时也暂停分页，移除后自动释放名额。
   const favoriteItemStore = {
     items: [],
     offset: 0,
-    complete: false,
-    loading: false
+    exhausted: false,
+    revision: 0,
+    nextPage: null,
+    get complete() {
+      return this.exhausted || this.items.length >= FAVORITE_MAX_ITEMS;
+    }
   };
   const browseHistoryState = {
     items: [],
@@ -342,6 +349,10 @@
 
   function isSearchPage() {
     return window.location.pathname.startsWith("/app/search");
+  }
+
+  function isUserFavourPage() {
+    return /^\/app\/user\/favour\/content\/?$/.test(window.location.pathname);
   }
 
   function isCommunityHomePage() {

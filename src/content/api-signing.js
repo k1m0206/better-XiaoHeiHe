@@ -398,6 +398,17 @@
     return `https://api.xiaoheihe.cn${FAVOUR_LIST_API_PATH}?${params.toString()}`;
   }
 
+  // 收藏 / 取消收藏：web 端用同一接口切换，favour_type=2 表示收藏，favour=0/1 表示取消/添加。
+  function buildFavourToggleApiUrl() {
+    const params = new URLSearchParams({
+      ...getBaseApiParams(),
+      web_version: "3.0",
+      ...createSignedParams(FAVOUR_TOGGLE_API_PATH)
+    });
+
+    return `https://api.xiaoheihe.cn${FAVOUR_TOGGLE_API_PATH}?${params.toString()}`;
+  }
+
   function buildMessageApiUrl(options = {}) {
     const params = new URLSearchParams({
       ...getBaseApiParams(),

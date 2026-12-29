@@ -185,7 +185,7 @@
       // 视频、等级和图片可能比外层链接晚挂载。
       const owner = target.closest?.(FEED_ITEM_SELECTOR);
       if (owner) {
-        if (!target.closest(".better-ai-summary-button, .better-link-publish-time, .better-feed-fallback-images")) {
+        if (!target.closest(".better-ai-summary-button, .better-feed-unfavourite-button, .better-link-publish-time, .better-feed-fallback-images")) {
           pendingFeedItems.add(owner);
         }
         continue;
@@ -512,7 +512,7 @@
     installApiParamCapture();
     captureExistingApiEntries();
     bindFeedAiCapture();
-    bindFeedAwardCapture();
+    bindFeedActionCapture();
     bindFeedImageCapture();
     bindHeyboxWebLinkCapture();
     bindTopicSearchCapture();
