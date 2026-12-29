@@ -16,10 +16,24 @@
       baseUrl: normalizeBaseUrl(settings?.baseUrl, provider),
       model: String(settings?.model || "").trim(),
       apiKey: String(settings?.apiKey || ""),
+      hasApiKey: Boolean(settings?.apiKey || settings?.hasApiKey),
+      connectionRevision: Number(settings?.connectionRevision) || 0,
       allowEmoji: settings?.allowEmoji !== false,
       autoPopup: settings?.autoPopup !== false,
       summaryPrompt: String(settings?.summaryPrompt || "").trim() || DEFAULT_SUMMARY_PROMPT
     };
+  }
+
+  // 网页仅可写入这五项偏好。接入地址、服务商与密钥由扩展选项页共同维护。
+  function aiPreferences(settings) {
+    const { enabled, model, allowEmoji, autoPopup, summaryPrompt } = normalizeAiSettings(settings);
+    return { enabled, model, allowEmoji, autoPopup, summaryPrompt };
+  }
+
+  function mergeStoredAiSettings(values) {
+    const connection = values?.[AI_SETTINGS_STORAGE_KEY];
+    const preferences = values?.[AI_PREFERENCES_STORAGE_KEY];
+    return normalizeAiSettings(preferences ? { ...connection, ...aiPreferences(preferences) } : connection);
   }
 
   function normalizeIdList(value) {

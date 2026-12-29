@@ -32,7 +32,7 @@ function createContext(fetch = () => { throw new Error("未预期的网络请求
   for (const file of ["src/shared/workshop-signing.js", "src/content/api-signing.js"]) {
     vm.runInContext(readSource(file), context, { filename: file });
   }
-  // feed.js 与前一模块存在跨文件函数边界，只加载完整的表单发送函数。
+  // 只加载完整的表单发送函数。
   const feed = readSource("src/content/feed.js");
   const start = feed.indexOf("  function postCommentApiForm(");
   const end = feed.indexOf("  function requestCommentUploadInfo(", start);

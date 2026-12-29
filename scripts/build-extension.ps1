@@ -54,16 +54,8 @@ if (Test-Path $zip) {
   Remove-Item -LiteralPath $zip
 }
 
-$items = @(
-  "manifest.json",
-  "README.md",
-  "PRIVACY.md",
-  "CHROME_STORE.md",
-  "src",
-  "assets",
-  "_locales"
-)
-
-$paths = $items | ForEach-Object { Join-Path $root $_ }
-Compress-Archive -Path $paths -DestinationPath $zip -Force
+. (Join-Path $PSScriptRoot "package-files.ps1")
+$package = Join-Path $root "build/chrome-package"
+Copy-ExtensionPackage -Destination $package -Manifest "manifest.json"
+New-ExtensionZip -SourceDir $package -DestinationPath $zip
 Write-Host "Created $zip"

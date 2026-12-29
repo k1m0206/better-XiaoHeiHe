@@ -42,7 +42,7 @@
     }, 0);
   }
 
-  function requestAiModelList(settings, options = {}) {
+  function requestAiModelList(options = {}) {
     const requestId = `models-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     return new Promise((resolve, reject) => {
       const timeoutId = window.setTimeout(() => {
@@ -69,7 +69,6 @@
       window.dispatchEvent(new CustomEvent(AI_MODEL_LIST_REQUEST_EVENT, {
         detail: JSON.stringify({
           id: requestId,
-          settings,
           cacheOnly: options.cacheOnly === true
         })
       }));
@@ -200,13 +199,16 @@
       status.style.color = "#8a9299";
     }
 
-    requestAiModelList(settings).then((models) => {
+    const revision = settings.connectionRevision;
+    requestAiModelList().then((models) => {
+      if (revision !== aiSettings.connectionRevision) return;
       fillAiModelOptions(panel, models);
       if (status) {
         status.textContent = models.length ? `已拉取 ${models.length} 个模型` : "未返回可用模型，可手动填写";
         status.style.color = "#0b806f";
       }
     }).catch((error) => {
+      if (revision !== aiSettings.connectionRevision) return;
       if (status) {
         status.textContent = error?.message || "模型列表拉取失败";
         status.style.color = "#d33b4a";
@@ -219,29 +221,10 @@
   }
 
   function loadCachedAiModelOptions(panel) {
-    const settings = getAiSettingsFormValues(panel);
-    requestAiModelList(settings, { cacheOnly: true }).then((models) => {
-      fillAiModelOptions(panel, models);
+    const revision = aiSettings.connectionRevision;
+    requestAiModelList({ cacheOnly: true }).then((models) => {
+      if (revision === aiSettings.connectionRevision) fillAiModelOptions(panel, models);
     }).catch(() => {
-      fillAiModelOptions(panel, []);
+      if (revision === aiSettings.connectionRevision) fillAiModelOptions(panel, []);
     });
   }
-
-  function syncAiProviderDefaultBaseUrl(panel) {
-    const providerInput = panel.querySelector(".better-settings__ai-provider");
-    const baseUrlInput = panel.querySelector(".better-settings__ai-base-url");
-    if (!providerInput || !baseUrlInput) {
-      return;
-    }
-
-    const nextProvider = Object.values(AI_PROVIDERS).includes(providerInput.value) ? providerInput.value : DEFAULT_AI_PROVIDER;
-    const defaultBaseUrls = Object.values(AI_PROVIDER_DEFAULT_BASE_URLS);
-    const currentBaseUrl = baseUrlInput.value.replace(/\/+$/, "");
-    if (!currentBaseUrl || defaultBaseUrls.includes(currentBaseUrl)) {
-      baseUrlInput.value = AI_PROVIDER_DEFAULT_BASE_URLS[nextProvider] || "";
-    }
-    fillAiModelOptions(panel, []);
-    saveAiSettingsFromPanel(panel);
-    loadCachedAiModelOptions(panel);
-  }
-

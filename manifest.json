@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
   "short_name": "__MSG_extensionShortName__",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "__MSG_extensionDescription__",
   "permissions": [
     "storage",
@@ -12,6 +12,16 @@
     "<all_urls>"
   ],
   "action": {},
+  "web_accessible_resources": [
+    {
+      "resources": ["src/options/index.html"],
+      "matches": ["https://xiaoheihe.cn/*", "https://www.xiaoheihe.cn/*"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; frame-ancestors https://xiaoheihe.cn https://www.xiaoheihe.cn"
+  },
+  "options_ui": { "page": "src/options/index.html", "open_in_tab": true },
   "background": {
     "service_worker": "src/background.js"
   },
@@ -28,6 +38,7 @@
         "https://xiaoheihe.cn/*",
         "https://www.xiaoheihe.cn/*"
       ],
+      "css": ["src/global.css"],
       "js": [
         "src/ai-bridge.js"
       ],

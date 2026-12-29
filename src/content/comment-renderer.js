@@ -72,6 +72,7 @@
     }
 
     emojiPromise = fetch(buildEmojiApiUrl(), {
+      signal: AbortSignal.timeout(8000),
       credentials: "include",
       headers: {
         accept: "*/*"
@@ -891,8 +892,8 @@
     `;
   }
 
-  function syncCyToggleControls() {
-    document.querySelectorAll(".better-comment-preview__cy-toggle").forEach((toggle) => {
+  function syncCyToggleControls(root = document) {
+    root.querySelectorAll(".better-comment-preview__cy-toggle").forEach((toggle) => {
       toggle.setAttribute("aria-pressed", hideCyComments ? "true" : "false");
       toggle.setAttribute("title", hideCyComments ? "显示插眼评论" : "屏蔽插眼评论");
     });
@@ -1005,7 +1006,7 @@
       ${renderPostCommentForm(state)}
     `;
     preview.querySelectorAll(".better-comment-preview__text, .better-comment-preview__reply-text").forEach(updateExpandButton);
-    syncCyToggleControls();
+    syncCyToggleControls(preview);
     bindPreviewActions(preview);
     bindPreviewListScroll(preview);
     scheduleRowHeightSync(preview.closest(`.${ROW_CLASS}`));

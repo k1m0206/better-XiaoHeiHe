@@ -17,32 +17,32 @@
     storageRemove(LEGACY_AI_BOT_STORAGE_KEYS);
   });
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type === "better-xiaoheihe-ai-test") {
-      requestChat({
-        messages: [{ role: "user", content: "请回复 OK" }],
-        temperature: 0
-      }, message.detail?.settings).then(sendResponse);
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || !/^https:\/\/(www\.)?xiaoheihe\.cn\//.test(sender.url || "")) return false;
+    if (message?.type === "better-xiaoheihe-open-connection") {
+      chrome.runtime.openOptionsPage(() => {
+        sendResponse({ ok: !chrome.runtime.lastError });
+      });
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-ai-list-models") {
-      listModels(message.detail?.settings).then(sendResponse);
+      listModels().then(sendResponse);
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-ai-get-model-cache") {
-      getCachedModelList(message.detail?.settings).then(sendResponse);
+      readAiSettings().then(getCachedModelList).then(sendResponse);
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-activate-sanitized-comment-cookie") {
-      activateSanitizedCommentCookieRule(message.detail).then(sendResponse);
+      changeCommentCookieRule(sender.tab?.id, message.detail, true).then(sendResponse);
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-release-sanitized-comment-cookie") {
-      releaseSanitizedCommentCookieRule(message.detail).then(sendResponse);
+      changeCommentCookieRule(sender.tab?.id, message.detail, false).then(sendResponse);
       return true;
     }
 

@@ -1,6 +1,6 @@
 // 信息流点击捕获、行高同步、左侧菜单与快捷屏蔽。
 // 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
-  function bindFeedItemActions(item, linkId) {
+  function bindFeedItemActions(item) {
     if (item.dataset.betterActionsBound === "1") {
       return;
     }
@@ -11,6 +11,8 @@
         return;
       }
 
+      const linkId = getLinkIdFromItem(item);
+      if (!linkId) return;
       const fallbackImageWrap = event.target.closest(".better-feed-fallback-image-wrap");
       if (fallbackImageWrap && item.contains(fallbackImageWrap)) {
         event.preventDefault();
@@ -360,60 +362,95 @@
     scheduleRowHeightSync(item.closest(`.${ROW_CLASS}`));
   }
 
+  // 同一帖子可能出现在不同列表。移除或复用节点时同时解除旧关联。
+  const feedItemsById = new Map();
+  const indexedFeedIds = new WeakMap();
+
+  function detachFeedItem(item) {
+    const id = indexedFeedIds.get(item);
+    if (!id) return;
+    const items = feedItemsById.get(id);
+    items.delete(item);
+    if (!items.size) feedItemsById.delete(id);
+    indexedFeedIds.delete(item);
+    rowResizeObserver?.unobserve(item);
+    const preview = item.closest(`.${ROW_CLASS}`)?.querySelector(`.${PREVIEW_CLASS}`);
+    if (preview) previewObserver?.unobserve(preview);
+  }
+
+  function forEachFeedItem(linkId, callback) {
+    const items = feedItemsById.get(String(linkId));
+    if (!items) return;
+    for (const item of items) {
+      if (item.isConnected && indexedFeedIds.get(item) === getLinkIdFromItem(item)) callback(item);
+    }
+  }
+
   function updateFeedItemFallbackImages(linkId, detail) {
-    document.querySelectorAll(FEED_ITEM_SELECTOR).forEach((item) => {
-      if (getLinkIdFromItem(item) === String(linkId)) {
-        ensureFeedItemFallbackImages(item, detail);
-      }
-    });
+    forEachFeedItem(linkId, (item) => ensureFeedItemFallbackImages(item, detail));
   }
 
   function enhanceFeedItem(item) {
-    if (item.closest(`.${ROW_CLASS}`)) {
-      ensureFeedItemUserLevel(item);
-      normalizeNativeFeedImageLayout(item);
-      ensureFeedItemFallbackImages(item, commentCache.get(getLinkIdFromItem(item))?.linkDetail);
-      return;
-    }
-
     const linkId = getLinkIdFromItem(item);
+    const previousId = indexedFeedIds.get(item);
+    let row = item.closest(`.${ROW_CLASS}`);
+    if (previousId !== linkId) detachFeedItem(item);
     if (!linkId) {
+      if (previousId && row) {
+        row.querySelector(`.${PREVIEW_CLASS}`)?.remove();
+        row.hidden = false;
+        row.style.display = "";
+      }
       return;
     }
 
-    bindFeedItemActions(item, linkId);
-    ensureAiSummaryButton(item);
+    if (!feedItemsById.has(linkId)) feedItemsById.set(linkId, new Set());
+    feedItemsById.get(linkId).add(item);
+    indexedFeedIds.set(item, linkId);
+    bindFeedItemActions(item);
     ensureFeedItemUserLevel(item);
-    setFeedItemPublishTime(item, commentCache.get(linkId)?.linkCreateAt);
-
-    const searchResultRow = item.parentElement?.classList.contains("search-result__link")
-      ? item.parentElement
-      : null;
-    const row = searchResultRow || document.createElement("div");
-    row.classList.add(ROW_CLASS);
-
-    const preview = document.createElement("aside");
-    preview.className = PREVIEW_CLASS;
-    preview.dataset.linkId = linkId;
-    preview.dataset.commentCount = getCommentCountFromItem(item);
-
-    if (!searchResultRow) {
-      item.parentNode.insertBefore(row, item);
-      row.appendChild(item);
+    const state = commentCache.get(linkId);
+    if (!row) {
+      if (item.parentElement.classList.contains("search-result__link")) {
+        row = item.parentElement;
+      } else {
+        row = document.createElement("div");
+        item.before(row);
+        row.appendChild(item);
+      }
+      row.classList.add(ROW_CLASS);
     }
-    row.appendChild(preview);
+
+    let preview = row.querySelector(`:scope > .${PREVIEW_CLASS}`);
+    if (preview && preview.dataset.linkId !== linkId) {
+      previewObserver?.unobserve(preview);
+      preview.remove();
+      preview = null;
+    }
+    const changed = previousId !== linkId || !preview;
+    if (changed || !item.querySelector(".better-ai-summary-button")) ensureAiSummaryButton(item);
+    if (changed || !item.querySelector(".better-link-publish-time")) setFeedItemPublishTime(item, state?.linkCreateAt);
+    if (changed) observeRowHeight(row, item);
+    if (!preview) {
+      preview = document.createElement("aside");
+      preview.className = PREVIEW_CLASS;
+      preview.dataset.linkId = linkId;
+      preview.dataset.commentCount = getCommentCountFromItem(item);
+      row.appendChild(preview);
+      renderPreview(preview, null);
+      observePreview(preview);
+    } else if (previousId !== linkId) {
+      observePreview(preview);
+    }
+
     applyFeedItemKeywordFilter(row, item);
-    renderPreview(preview, null);
     normalizeNativeFeedImageLayout(item);
-    observeRowHeight(row, item);
-    observePreview(preview);
-    ensureFeedItemFallbackImages(item, commentCache.get(linkId)?.linkDetail);
+    ensureFeedItemFallbackImages(item, state?.linkDetail);
   }
 
   function enhanceFeed() {
-    const items = document.querySelectorAll(FEED_ITEM_SELECTOR);
-    items.forEach(enhanceFeedItem);
-    refreshFeedItemFilters();
+    document.querySelectorAll(FEED_ITEM_SELECTOR).forEach(enhanceFeedItem);
+    refreshTopicEntryFilters();
   }
 
   function refreshFeedItemFilters() {

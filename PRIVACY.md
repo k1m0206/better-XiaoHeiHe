@@ -16,9 +16,9 @@ AI 总结入口默认显示。只有用户配置 AI 接口并点击 AI 总结后
 
 浏览历史（`better-xiaoheihe-browse-history`）只记录用户真正打开过的帖子详情页，最多保留 200 条，内容为帖子 id、标题、摘要、作者昵称、话题、缩略图链接和浏览时间。它只保存在 `chrome.storage.local`，不会上传给插件开发者，也不会同步到任何服务器；在浏览历史弹层中点击“清空历史”只会删除这一个存储键，不影响 AI 配置、屏蔽词、布局设置和评论设置。
 
-AI 总结设置包括是否开启 AI、服务商类型、Base URL、模型、总结提示词、是否允许表情和 API Key。API Key 在小黑盒页面内的插件设置面板中填写，并保存在浏览器扩展本地存储中；由于设置面板运行在网页 JavaScript 主世界，页面脚本理论上可能访问该输入值。API Key 仅在用户拉取模型、测试连通或点击 AI 总结时，由扩展后台随请求发送到用户配置的 AI 接口。
+AI 总结设置包括是否开启 AI、服务商类型、Base URL、模型、总结提示词、是否允许表情和 API Key。服务商、Base URL 和 API Key 由扩展自己的表单管理并保存在浏览器扩展本地存储中。该表单可在小黑盒设置面板内嵌使用，也可在扩展选项中单独打开。内嵌表单仅向外层窗口报告高度和未保存状态。扩展会同步服务来源和是否已配置密钥，不向网页回传密钥值。拉取模型、测试连通、生成总结和追问时，扩展后台会按服务商协议将凭据发送到用户指定的接口。
 
-用户可以在插件设置面板中关闭 AI 功能或清空 API Key。卸载扩展会删除扩展本地存储中的设置和密钥。
+用户可以在插件设置面板中关闭 AI 功能，或在「接入配置」中清除密钥。卸载扩展会删除扩展本地存储中的设置和密钥。
 
 ## 网络请求
 
@@ -46,24 +46,11 @@ Anthropic: {baseUrl}/messages
 Gemini: {baseUrl}/models/{model}:generateContent
 ```
 
-该请求由扩展后台发起，用于测试连通和生成帖子总结。总结请求内容包含用户当前主动总结的帖子标题、正文、话题、图片链接和最多 30 条评论文本，开启“允许表情”时还包含可用小黑盒表情短码列表。用户点击拉取模型时，插件还会请求对应服务商的模型列表接口，例如 `{baseUrl}/models`。
+该请求由扩展后台发起，用于测试连通和生成帖子总结。总结请求内容包含用户当前主动总结的帖子标题、正文、话题、图片链接和最多 10 条评论文本，开启“允许表情”时还包含可用小黑盒表情短码列表。用户点击拉取模型时，插件还会请求对应服务商的模型列表接口，例如 `{baseUrl}/models`。
 
 ## 权限说明
 
-插件仅通过 content script 匹配小黑盒网页社区路径：
-
-```text
-https://www.xiaoheihe.cn/app/bbs
-https://www.xiaoheihe.cn/app/bbs/*
-https://www.xiaoheihe.cn/app/topic/link
-https://www.xiaoheihe.cn/app/topic/link/*
-https://www.xiaoheihe.cn/app/user/profile
-https://www.xiaoheihe.cn/app/user/profile/*
-https://www.xiaoheihe.cn/app/user/favour
-https://www.xiaoheihe.cn/app/user/favour/*
-https://www.xiaoheihe.cn/app/search
-https://www.xiaoheihe.cn/app/search*
-```
+扩展在 `https://xiaoheihe.cn/*` 和 `https://www.xiaoheihe.cn/*` 上加载，用于隐藏导航栏下载入口、监听站内路由和支持页面增强。社区布局仅在社区、话题、个人主页、收藏和搜索等指定页面启用。评论查询的临时请求头规则按标签页隔离。
 
 插件申请 `storage` 权限，用于在用户浏览器本地保存 AI 总结设置、视频帖子屏蔽开关、模型缓存、屏蔽关键词、等级过滤规则和相关本地偏好。插件申请 `declarativeNetRequestWithHostAccess` 权限，仅用于右侧评论区读取接口发送前替换请求头 Cookie，去除 `heybox_id` 和 `user_heybox_id`。插件申请主机权限以支持用户自定义 AI Base URL 的模型拉取、连通测试和总结请求。
 

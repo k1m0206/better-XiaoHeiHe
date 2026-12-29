@@ -2,11 +2,6 @@
 // 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
   const WEB_ORIGIN = "https://www.xiaoheihe.cn";
   const COMMUNITY_HOME_URL = `${WEB_ORIGIN}/app/bbs/home`;
-  const SANITIZED_COMMENT_COOKIE_RULE_ID = 101;
-  const sanitizedCommentCookieRules = new Map();
-  let sanitizedCommentCookieRuleQueue = Promise.resolve();
-
-
   function storageGet(keys) {
     return new Promise((resolve) => {
       chrome.storage.local.get(keys, (result) => resolve(result || {}));

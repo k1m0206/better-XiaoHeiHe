@@ -173,6 +173,9 @@
       return;
     }
 
+    // 关键词计数和其他设置同步也会请求重绘，避免销毁正在编辑的接入表单。
+    if (activeSettingsTab === SETTINGS_TABS.AI && panel.querySelector(".is-connection-dirty")) return;
+
     panel.innerHTML = `
       <div class="better-settings__tabs" role="tablist" aria-label="设置分类">
         <button class="better-settings__tab" type="button" role="tab" data-settings-tab="${SETTINGS_TABS.GENERAL}" aria-selected="${activeSettingsTab === SETTINGS_TABS.GENERAL ? "true" : "false"}">通用</button>
@@ -190,6 +193,9 @@
     }
     syncSettingsAutoHeightTextareas(panel);
     if (activeSettingsTab === SETTINGS_TABS.AI) {
+      if (!panel.hidden && panel.querySelector("[data-connection-config]")?.open) {
+        window.dispatchEvent(new CustomEvent(AI_CONNECTION_MOUNT_EVENT));
+      }
       syncAiConnectionDot("ai", aiSettings);
       loadCachedAiModelOptions(panel);
     }

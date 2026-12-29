@@ -1,0 +1,185 @@
+/* 轻提示：复制链接等结果的统一反馈 */
+.${HEADER_TOAST_CLASS} {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  z-index: 2147483001;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(20, 25, 30, 0.9);
+  color: #fff;
+  font-size: 13px;
+  line-height: 18px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.${HEADER_TOAST_CLASS}.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* 文章顶部工具条：AI 总结 / 复制链接（与搜索框同一行，不使用绝对定位） */
+.${LINK_PAGE_TOOLBAR_CLASS} {
+  box-sizing: border-box;
+  display: none;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} {
+  display: inline-flex;
+}
+
+.${LINK_PAGE_TOOLBAR_CLASS} > button {
+  box-sizing: border-box;
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 !important;
+  padding: 0 12px;
+  border: 1px solid #e2e6ea;
+  border-radius: 8px;
+  background: #f7f8f9;
+  color: #14191e;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.${LINK_PAGE_TOOLBAR_CLASS} > button:hover {
+  border-color: #cfd8e1;
+  background: #eef1f4;
+}
+
+.${LINK_PAGE_TOOLBAR_CLASS} > button:focus-visible {
+  outline: 2px solid #2775d1;
+  outline-offset: 2px;
+}
+
+.${LINK_PAGE_TOOLBAR_CLASS} > button[hidden] {
+  display: none !important;
+}
+
+.${LINK_PAGE_TOOLBAR_CLASS} .better-link-page-toolbar__icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
+}
+
+/* 覆盖帖子行内 AI 按钮的 26px 圆形样式 */
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button {
+  width: auto;
+  height: 36px;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: #f7f8f9;
+  color: #14191e;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button:hover {
+  border-color: #cfd8e1;
+  background: #eef1f4;
+}
+
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button.is-complete {
+  border-color: #b7e3cd;
+  background: #eef9f3;
+  color: #0b806f;
+  font-size: 13px;
+}
+
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button.is-complete::after {
+  content: none;
+}
+
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button.is-loading {
+  border-color: #c8dcf4;
+  background: #f0f6fd;
+  color: #2775d1;
+  cursor: wait;
+}
+
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button.is-loading .better-link-page-toolbar__icon svg {
+  display: none;
+}
+
+.${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button.is-loading .better-link-page-toolbar__icon::after {
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #c8dcf4;
+  border-top-color: #2775d1;
+  border-radius: 50%;
+  content: "";
+  animation: better-link-page-ai-summary-spin 0.8s linear infinite;
+}
+
+@keyframes better-link-page-ai-summary-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .${LINK_PAGE_TOOLBAR_CLASS} > button.better-ai-summary-button.is-loading .better-link-page-toolbar__icon::after {
+    animation-duration: 2.4s;
+  }
+}
+
+/* 原生横条里被工具条取代的 AI / 复制入口隐藏；保留站点原生返回按钮 */
+[data-better-relocated-action="true"] {
+  display: none !important;
+}
+
+@media (max-width: 1180px) {
+  .${LINK_PAGE_TOOLBAR_CLASS} > button {
+    padding: 0 9px;
+  }
+
+  .${LINK_PAGE_TOOLBAR_CLASS} .better-link-page-toolbar__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 520px) {
+  .${BROWSE_HISTORY_POPOVER_CLASS},
+  .${FAVORITE_POPOVER_CLASS} {
+    width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+  }
+
+  .${BROWSE_HISTORY_POPOVER_CLASS} .better-message-popover__body,
+  .${FAVORITE_POPOVER_CLASS} .better-message-popover__body {
+    max-height: calc(100vh - 96px);
+  }
+
+  .better-favorite-browser__folder,
+  .${BROWSE_HISTORY_POPOVER_CLASS} .better-message-popover__item {
+    padding: 10px;
+  }
+}

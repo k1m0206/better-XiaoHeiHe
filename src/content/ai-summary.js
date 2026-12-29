@@ -126,7 +126,7 @@
         autoPopup: input.checked
       });
       window.dispatchEvent(new CustomEvent(AI_SETTINGS_SAVE_EVENT, {
-        detail: JSON.stringify(aiSettings)
+        detail: JSON.stringify(aiPreferences(aiSettings))
       }));
     });
     const dialog = modal.querySelector(".better-ai-summary__dialog");
@@ -389,8 +389,7 @@
   }
 
   function findFeedItemByLinkId(linkId) {
-    return Array.from(document.querySelectorAll(FEED_ITEM_SELECTOR))
-      .find((item) => getLinkIdFromItem(item) === String(linkId)) || null;
+    return feedItemsById.get(String(linkId))?.values().next().value || null;
   }
 
   function renderInlineMarkdown(text) {
@@ -752,7 +751,7 @@
       return Promise.resolve(getSummaryCommentLines(cachedState.commentGroups));
     }
 
-    return fetchSummaryCommentPages(linkId, 1).then((state) => {
+    return fetchSummaryCommentPages(linkId, (cachedState?.page || 0) + 1).then((state) => {
       return getSummaryCommentLines(state?.commentGroups);
     });
   }
@@ -789,60 +788,19 @@
   }
 
   function summarizeFeedItem(item, linkId, button, options = {}) {
-    if (button?.classList.contains("is-loading")) {
-      return;
-    }
-
     const title = item.querySelector(".bbs-content__title")?.textContent?.trim() || "AI 总结";
-    if (!options.force && aiSummaryCache.has(linkId)) {
-      const cachedSummary = normalizeAiSummaryCacheEntry(aiSummaryCache.get(linkId));
-      setAiButtonComplete(button, true);
-      setAiSummaryModal(title, cachedSummary.content, false, linkId, cachedSummary.elapsedMs);
-      return;
-    }
-
-    if (!isAiConfigured()) {
-      openSettingsPanelTab(SETTINGS_TABS.AI);
-      return;
-    }
-
-    setAiButtonLoading(button, true);
-    const summaryStartTime = performance.now();
-    Promise.all([ensureSummaryContext(linkId), aiSettings.allowEmoji ? loadEmojis() : Promise.resolve(emojiCache)]).then(([{ commentLines, linkDetail }]) => {
-      const payload = getFeedItemSummaryPayload(item, linkId, commentLines, linkDetail);
-      return requestAiChat([
-        {
-          role: "system",
-          content: buildAiSummarySystemPrompt()
-        },
-        {
-          role: "user",
-          content: payload
-        }
-      ]).then((summary) => ({ summary, payload }));
-    }).then(({ summary, payload }) => {
-      const elapsedMs = performance.now() - summaryStartTime;
-      const content = cleanAiSummaryContent(summary, aiSettings.allowEmoji) || "没有生成总结。";
-      aiSummaryCache.set(linkId, { content, elapsedMs, payload, chatMessages: [] });
-      setAiButtonComplete(button, true);
-      if (aiSettings.autoPopup) {
-        setAiSummaryModal(title, content, false, linkId, elapsedMs);
-      }
-    }).catch((error) => {
-      setAiButtonComplete(button, false);
-      setAiSummaryModal(title, error?.message || "AI 总结失败", true, linkId, performance.now() - summaryStartTime);
-    }).finally(() => {
-      setAiButtonLoading(button, false);
-    });
+    summarizePost(linkId, title, button, options, (lines, detail) =>
+      getFeedItemSummaryPayload(item, linkId, lines, detail));
   }
 
   function summarizeLinkPage(button, options = {}) {
     const linkId = getCurrentLinkId();
-    if (!linkId || button?.classList.contains("is-loading")) {
-      return;
-    }
+    summarizePost(linkId, getLinkPageTitle() || "AI 总结", button, options, (lines, detail) =>
+      getLinkPageSummaryPayload(linkId, lines, detail));
+  }
 
-    const title = getLinkPageTitle() || "AI 总结";
+  function summarizePost(linkId, title, button, options, buildPayload) {
+    if (!linkId || button?.classList.contains("is-loading")) return;
     if (!options.force && aiSummaryCache.has(linkId)) {
       const cachedSummary = normalizeAiSummaryCacheEntry(aiSummaryCache.get(linkId));
       setAiButtonComplete(button, true);
@@ -858,7 +816,7 @@
     setAiButtonLoading(button, true);
     const summaryStartTime = performance.now();
     Promise.all([ensureSummaryContext(linkId), aiSettings.allowEmoji ? loadEmojis() : Promise.resolve(emojiCache)]).then(([{ commentLines, linkDetail }]) => {
-      const payload = getLinkPageSummaryPayload(linkId, commentLines, linkDetail);
+      const payload = buildPayload(commentLines, linkDetail);
       return requestAiChat([
         {
           role: "system",

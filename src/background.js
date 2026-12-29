@@ -11,6 +11,7 @@
   const COMMENT_PREVIEW_SORT_STORAGE_KEY = "better-xiaoheihe-comment-preview-sort";
   const VIDEO_POSTS_BLOCKED_STORAGE_KEY = "better-xiaoheihe-video-posts-blocked";
   const AI_SETTINGS_STORAGE_KEY = "better-xiaoheihe-ai-settings";
+  const AI_PREFERENCES_STORAGE_KEY = "better-xiaoheihe-ai-preferences";
   const AI_MODEL_CACHE_STORAGE_KEY = "better-xiaoheihe-ai-model-cache";
   const UI_STATE_STORAGE_KEY = "better-xiaoheihe-ui-state";
   const COMMENT_EMOJI_USAGE_STORAGE_KEY = "better-xiaoheihe-comment-emoji-usage";
@@ -36,11 +37,16 @@
     BROWSE_HISTORY_STORAGE_KEY
   ];
 
+  const LOCAL_SETTINGS_READY_EVENT = "better-xiaoheihe-local-settings-ready";
   const LOCAL_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-local-settings-request";
   const LOCAL_SETTINGS_RESPONSE_EVENT = "better-xiaoheihe-local-settings-response";
   const LOCAL_SETTINGS_SAVE_EVENT = "better-xiaoheihe-local-settings-save";
   const LOCAL_SETTINGS_CHANGED_EVENT = "better-xiaoheihe-local-settings-changed";
   const OPEN_PAGE_SETTINGS_EVENT = "better-xiaoheihe-open-page-settings";
+  const AI_CONNECTION_MOUNT_EVENT = "better-xiaoheihe-connection-mount";
+  const AI_CONNECTION_RESIZE_EVENT = "better-xiaoheihe-connection-resize";
+  const AI_CONNECTION_INIT = "better-xiaoheihe-connection-init";
+  const AI_CONNECTION_FRAME_STATE = "better-xiaoheihe-connection-frame-state";
   const AI_SETTINGS_EVENT = "better-xiaoheihe-ai-settings";
   const AI_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-ai-settings-request";
   const AI_SETTINGS_SAVE_EVENT = "better-xiaoheihe-ai-settings-save";
@@ -86,10 +92,24 @@
       baseUrl: normalizeBaseUrl(settings?.baseUrl, provider),
       model: String(settings?.model || "").trim(),
       apiKey: String(settings?.apiKey || ""),
+      hasApiKey: Boolean(settings?.apiKey || settings?.hasApiKey),
+      connectionRevision: Number(settings?.connectionRevision) || 0,
       allowEmoji: settings?.allowEmoji !== false,
       autoPopup: settings?.autoPopup !== false,
       summaryPrompt: String(settings?.summaryPrompt || "").trim() || DEFAULT_SUMMARY_PROMPT
     };
+  }
+
+  // 网页仅可写入这五项偏好。接入地址、服务商与密钥由扩展选项页共同维护。
+  function aiPreferences(settings) {
+    const { enabled, model, allowEmoji, autoPopup, summaryPrompt } = normalizeAiSettings(settings);
+    return { enabled, model, allowEmoji, autoPopup, summaryPrompt };
+  }
+
+  function mergeStoredAiSettings(values) {
+    const connection = values?.[AI_SETTINGS_STORAGE_KEY];
+    const preferences = values?.[AI_PREFERENCES_STORAGE_KEY];
+    return normalizeAiSettings(preferences ? { ...connection, ...aiPreferences(preferences) } : connection);
   }
 
   function normalizeIdList(value) {
@@ -190,11 +210,6 @@
 // 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
   const WEB_ORIGIN = "https://www.xiaoheihe.cn";
   const COMMUNITY_HOME_URL = `${WEB_ORIGIN}/app/bbs/home`;
-  const SANITIZED_COMMENT_COOKIE_RULE_ID = 101;
-  const sanitizedCommentCookieRules = new Map();
-  let sanitizedCommentCookieRuleQueue = Promise.resolve();
-
-
   function storageGet(keys) {
     return new Promise((resolve) => {
       chrome.storage.local.get(keys, (result) => resolve(result || {}));
@@ -319,8 +334,8 @@
 
   function readAiSettings() {
     return new Promise((resolve) => {
-      chrome.storage.local.get(AI_SETTINGS_STORAGE_KEY, (result) => {
-        resolve(normalizeAiSettings(result?.[AI_SETTINGS_STORAGE_KEY]));
+      chrome.storage.local.get([AI_SETTINGS_STORAGE_KEY, AI_PREFERENCES_STORAGE_KEY], (result) => {
+        resolve(mergeStoredAiSettings(result));
       });
     });
   }
@@ -354,7 +369,8 @@
   }
 
   async function fetchJson(url, options) {
-    const response = await fetch(url, options);
+    // 不跟随跨地址重定向，避免将接入凭据带往未指定的目标。
+    const response = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(55000) });
     const data = await readJsonResponse(response);
     if (!response.ok) {
       throw new Error(String(getProviderError(data, response)));
@@ -520,8 +536,8 @@
     return parseGeminiContent(data);
   }
 
-  async function requestChat(detail, overrideSettings = null) {
-    const settings = overrideSettings ? normalizeAiSettings(overrideSettings) : await readAiSettings();
+  async function requestChat(detail) {
+    const settings = await readAiSettings();
     if (!settings.enabled || !settings.baseUrl || !settings.model) {
       return { ok: false, error: "请先开启 AI，并填写 Base URL 和模型" };
     }
@@ -596,8 +612,8 @@
     return parseGeminiModels(data);
   }
 
-  async function listModels(overrideSettings = null) {
-    const settings = normalizeAiSettings(overrideSettings || await readAiSettings());
+  async function listModels() {
+    const settings = await readAiSettings();
     if (!settings.baseUrl) {
       return { ok: false, error: "请先填写 Base URL" };
     }
@@ -624,110 +640,99 @@
   }
   // END src\background\ai-service.js
   // BEGIN src\background\dnr-rules.js
-// DNR cookie/header 规则管理。
-// 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
-  function updateSanitizedCommentCookieRule(cookieHeader) {
+// 每个标签页共用一条临时规则。后台重启时，清掉没有对应请求的遗留规则。
+  const COMMENT_URL_FILTER = "^https://api\\.xiaoheihe\\.cn/bbs/app/(link/tree|comment/sub/comments)(\\?|$)";
+  const activeCookieRequests = new Map();
+  let cookieRuleQueue = Promise.resolve();
+
+  function updateSessionRules(removeRuleIds, addRules = []) {
     return new Promise((resolve) => {
       if (!chrome.declarativeNetRequest?.updateSessionRules) {
-        resolve({
-          ok: false,
-          error: "当前浏览器不支持请求头规则"
-        });
+        resolve({ ok: false, error: "当前浏览器不支持请求头规则" });
         return;
       }
+      chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules }, () => {
+        const error = chrome.runtime.lastError;
+        resolve(error ? { ok: false, error: error.message } : { ok: true });
+      });
+    });
+  }
 
-      const requestHeaderRule = cookieHeader
-        ? { header: "cookie", operation: "set", value: cookieHeader }
-        : { header: "cookie", operation: "remove" };
-      const addRules = [{
-        id: SANITIZED_COMMENT_COOKIE_RULE_ID,
-        priority: 1,
-        action: {
-          type: "modifyHeaders",
-          requestHeaders: [requestHeaderRule]
-        },
-        condition: {
-          regexFilter: "^https://api\\.xiaoheihe\\.cn/bbs/app/(link/tree|comment/sub/comments)(\\?|$)",
-          initiatorDomains: ["xiaoheihe.cn"],
-          requestMethods: ["get"],
-          resourceTypes: ["xmlhttprequest"]
+  function enqueueCookieRule(task) {
+    cookieRuleQueue = cookieRuleQueue.then(task, task).catch((error) => ({
+      ok: false, error: String(error?.message || error)
+    }));
+    return cookieRuleQueue;
+  }
+
+  function buildCommentRule(tabId, cookieHeader) {
+    return {
+      id: tabId + 1,
+      priority: 1,
+      action: {
+        type: "modifyHeaders",
+        requestHeaders: [cookieHeader
+          ? { header: "cookie", operation: "set", value: cookieHeader }
+          : { header: "cookie", operation: "remove" }]
+      },
+      condition: {
+        tabIds: [tabId],
+        regexFilter: COMMENT_URL_FILTER,
+        initiatorDomains: ["xiaoheihe.cn"],
+        requestMethods: ["get"],
+        resourceTypes: ["xmlhttprequest"]
+      }
+    };
+  }
+
+  function changeCommentCookieRule(tabId, detail, activate) {
+    const id = String(detail?.id || "");
+    if (!Number.isInteger(tabId) || tabId < 0 || !id) {
+      return Promise.resolve({ ok: false, error: "缺少标签页或请求 ID" });
+    }
+    return enqueueCookieRule(async () => {
+      const requests = activeCookieRequests.get(tabId) || new Map();
+      const previous = Array.from(requests.values()).at(-1);
+      if (activate) requests.set(id, String(detail.cookieHeader || ""));
+      else requests.delete(id);
+      const current = Array.from(requests.values()).at(-1);
+      if (current !== previous) {
+        const result = await updateSessionRules([tabId + 1],
+          requests.size ? [buildCommentRule(tabId, current)] : []);
+        if (!result.ok) {
+          if (activate) requests.delete(id);
+          else if (!requests.size) {
+            activeCookieRequests.delete(tabId);
+            return updateSessionRules([tabId + 1]);
+          }
+          return result;
         }
-      }];
+      }
+      if (requests.size) activeCookieRequests.set(tabId, requests);
+      else activeCookieRequests.delete(tabId);
+      return { ok: true, id };
+    });
+  }
 
-      chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: [SANITIZED_COMMENT_COOKIE_RULE_ID],
-        addRules
-      }, () => {
-        const error = chrome.runtime.lastError;
-        resolve(error ? {
-          ok: false,
-          error: error.message || "请求头规则更新失败"
-        } : { ok: true });
+  function clearTabCommentRules(tabId) {
+    return enqueueCookieRule(async () => {
+      if (activeCookieRequests.delete(tabId)) await updateSessionRules([tabId + 1]);
+    });
+  }
+
+  if (chrome.declarativeNetRequest?.getSessionRules) {
+    enqueueCookieRule(async () => {
+      const rules = await new Promise((resolve) => {
+        chrome.declarativeNetRequest.getSessionRules((entries) => {
+          resolve(chrome.runtime.lastError ? [] : entries);
+        });
       });
+      const ids = rules.filter((rule) => rule.condition.regexFilter === COMMENT_URL_FILTER).map((rule) => rule.id);
+      if (ids.length) await updateSessionRules(ids);
     });
-  }
-
-  function clearSanitizedCommentCookieRule() {
-    return new Promise((resolve) => {
-      if (!chrome.declarativeNetRequest?.updateSessionRules) {
-        resolve({ ok: true });
-        return;
-      }
-
-      chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: [SANITIZED_COMMENT_COOKIE_RULE_ID]
-      }, () => {
-        const error = chrome.runtime.lastError;
-        resolve(error ? {
-          ok: false,
-          error: error.message || "请求头规则清理失败"
-        } : { ok: true });
-      });
-    });
-  }
-
-  function getLastSanitizedCookieHeader() {
-    let lastCookieHeader = "";
-    sanitizedCommentCookieRules.forEach((cookieHeader) => {
-      lastCookieHeader = cookieHeader;
-    });
-    return lastCookieHeader;
-  }
-
-  function queueSanitizedCommentCookieRuleUpdate(task) {
-    const next = sanitizedCommentCookieRuleQueue.then(task, task);
-    sanitizedCommentCookieRuleQueue = next.catch(() => {});
-    return next;
-  }
-
-  function activateSanitizedCommentCookieRule(detail = {}) {
-    return queueSanitizedCommentCookieRuleUpdate(async () => {
-      const id = String(detail.id || "");
-      if (!id) {
-        return { ok: false, error: "缺少请求头规则 ID" };
-      }
-
-      const cookieHeader = String(detail.cookieHeader || "");
-      sanitizedCommentCookieRules.set(id, cookieHeader);
-      const result = await updateSanitizedCommentCookieRule(cookieHeader);
-      if (!result.ok) {
-        sanitizedCommentCookieRules.delete(id);
-      }
-      return { id, ...result };
-    });
-  }
-
-  function releaseSanitizedCommentCookieRule(detail = {}) {
-    return queueSanitizedCommentCookieRuleUpdate(async () => {
-      const id = String(detail.id || "");
-      if (id) {
-        sanitizedCommentCookieRules.delete(id);
-      }
-
-      const result = sanitizedCommentCookieRules.size
-        ? await updateSanitizedCommentCookieRule(getLastSanitizedCookieHeader())
-        : await clearSanitizedCommentCookieRule();
-      return { id, ...result };
+    chrome.tabs.onRemoved.addListener(clearTabCommentRules);
+    chrome.tabs.onUpdated.addListener((tabId, change) => {
+      if (change.status === "loading") clearTabCommentRules(tabId);
     });
   }
 
@@ -757,32 +762,32 @@
     storageRemove(LEGACY_AI_BOT_STORAGE_KEYS);
   });
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type === "better-xiaoheihe-ai-test") {
-      requestChat({
-        messages: [{ role: "user", content: "请回复 OK" }],
-        temperature: 0
-      }, message.detail?.settings).then(sendResponse);
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || !/^https:\/\/(www\.)?xiaoheihe\.cn\//.test(sender.url || "")) return false;
+    if (message?.type === "better-xiaoheihe-open-connection") {
+      chrome.runtime.openOptionsPage(() => {
+        sendResponse({ ok: !chrome.runtime.lastError });
+      });
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-ai-list-models") {
-      listModels(message.detail?.settings).then(sendResponse);
+      listModels().then(sendResponse);
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-ai-get-model-cache") {
-      getCachedModelList(message.detail?.settings).then(sendResponse);
+      readAiSettings().then(getCachedModelList).then(sendResponse);
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-activate-sanitized-comment-cookie") {
-      activateSanitizedCommentCookieRule(message.detail).then(sendResponse);
+      changeCommentCookieRule(sender.tab?.id, message.detail, true).then(sendResponse);
       return true;
     }
 
     if (message?.type === "better-xiaoheihe-release-sanitized-comment-cookie") {
-      releaseSanitizedCommentCookieRule(message.detail).then(sendResponse);
+      changeCommentCookieRule(sender.tab?.id, message.detail, false).then(sendResponse);
       return true;
     }
 

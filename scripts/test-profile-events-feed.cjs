@@ -29,8 +29,7 @@ function createFeedContext() {
     vm.runInContext(declaration[0], context);
   }
 
-  // comment-cache.js 末尾的 delay 函数头在源分块中跨文件闭合，测试中补全函数体以独立执行
-  const commentCacheSource = readSource("src/content/comment-cache.js") + "\n    return Promise.resolve();\n  }";
+  const commentCacheSource = readSource("src/content/comment-cache.js");
   vm.runInContext(commentCacheSource, context);
   vm.runInContext(readSource("src/content/request-context.js"), context);
 

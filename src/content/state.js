@@ -141,7 +141,6 @@
   const POST_COMMENT_TARGET_ID = "__post__";
   const COMMENT_IDENTITY_RETRY_DELAY = 1000;
   const SUMMARY_COMMENT_LIMIT = 10;
-  const IDENTITY_COOKIE_NAMES = ["heybox_id", "user_heybox_id"];
   const CAPTURED_API_PARAM_KEYS = [
     "os_type",
     "app",
@@ -157,10 +156,37 @@
     "device_id"
   ];
 
-  const commentCache = new Map();
+  // 优先淘汰较早写入的离屏数据。仍挂载的帖子、未完成的请求和对话不参与淘汰。
+  class BoundedCache extends Map {
+    constructor(limit, keep = () => false) {
+      super();
+      this.limit = limit;
+      this.keep = keep;
+    }
+
+    set(key, value) {
+      this.delete(key);
+      super.set(key, value);
+      this.trim();
+      return this;
+    }
+
+    trim() {
+      if (this.size <= this.limit) return;
+      for (const [key, value] of this) {
+        if (!this.keep(key, value)) this.delete(key);
+        if (this.size <= this.limit) break;
+      }
+    }
+  }
+
+  const commentCache = new BoundedCache(200, (id, state) =>
+    feedItemsById.has(id) || state.loadingMore || state.activeReplyTarget ||
+    state.commentGroups?.some((group) => group.repliesLoading) || id === getCurrentLinkId());
   const emojiCache = new Map();
-  const userLevelCache = new Map();
-  const aiSummaryCache = new Map();
+  const userLevelCache = new BoundedCache(2000);
+  const aiSummaryCache = new BoundedCache(100, (id, entry) =>
+    aiSummaryChatSending.has(id) || entry.chatMessages?.length || feedItemsById.has(id) || id === getCurrentLinkId());
   const aiSummaryChatSending = new Set();
   const blockedKeywordHitKeys = new Set();
   const linkPageCommentTimeCache = new WeakMap();
@@ -189,7 +215,6 @@
   let leftMenuOriginalPosition = null;
   let emojiPromise = null;
   let scheduled = false;
-  let handlingPage = false;
   let lastHandledLinkPagePath = "";
   let savedScrollY = null;
   let linkPageFilterRefreshTimer = null;
@@ -821,6 +846,7 @@
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         window.removeEventListener(LOCAL_SETTINGS_RESPONSE_EVENT, handleResponse);
+        window.removeEventListener(LOCAL_SETTINGS_READY_EVENT, request);
         resolve({
           ok: false,
           values: {},
@@ -836,16 +862,18 @@
 
         window.clearTimeout(timer);
         window.removeEventListener(LOCAL_SETTINGS_RESPONSE_EVENT, handleResponse);
+        window.removeEventListener(LOCAL_SETTINGS_READY_EVENT, request);
         resolve(detail);
       }
 
+      function request() {
+        window.dispatchEvent(new CustomEvent(LOCAL_SETTINGS_REQUEST_EVENT, {
+          detail: stringifyEventDetail({ id, keys: LOCAL_SETTINGS_STORAGE_KEYS })
+        }));
+      }
       window.addEventListener(LOCAL_SETTINGS_RESPONSE_EVENT, handleResponse);
-      window.dispatchEvent(new CustomEvent(LOCAL_SETTINGS_REQUEST_EVENT, {
-        detail: stringifyEventDetail({
-          id,
-          keys: LOCAL_SETTINGS_STORAGE_KEYS
-        })
-      }));
+      window.addEventListener(LOCAL_SETTINGS_READY_EVENT, request, { once: true });
+      request();
     });
   }
 

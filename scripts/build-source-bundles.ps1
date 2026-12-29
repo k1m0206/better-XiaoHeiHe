@@ -26,6 +26,19 @@ function Join-SourceBundle {
       throw "Missing source chunk: $path"
     }
 
+    if ($file -eq "src\content\layout-style.js") {
+      # CSS fragments are template literals. Keep numeric order for the cascade.
+      $styles = Get-ChildItem -LiteralPath (Join-Path $root "src/content/styles") -File -Filter "*.css" | Sort-Object Name
+      if (-not $styles) { throw "No layout styles found" }
+      $lines.Add('  function getLayoutStyles() { return `')
+      foreach ($style in $styles) {
+        $lines.Add("      /* $($style.Name) */")
+        foreach ($line in Get-Content -LiteralPath $style.FullName -Encoding UTF8) {
+          if ($line.Trim()) { $lines.Add("      $line") } else { $lines.Add("") }
+        }
+      }
+      $lines.Add('  `; }')
+    }
     $lines.Add("  // BEGIN $file")
     foreach ($line in Get-Content -LiteralPath $path -Encoding UTF8) {
       $lines.Add($line)
@@ -53,6 +66,10 @@ Join-SourceBundle `
     "src\content\message-normalizer.js",
     "src\content\comment-renderer.js",
     "src\content\comment-cache.js",
+    "src\content\image-viewer.js",
+    "src\content\emoji-picker.js",
+    "src\content\reply-form.js",
+    "src\content\comment-preview.js",
     "src\content\feed.js",
     "src\content\ai-summary.js",
     "src\content\feed-actions.js",
@@ -89,5 +106,10 @@ Join-SourceBundle `
     "src\shared\normalizers.js",
     "src\ai-bridge\bridge.js"
   )
+
+foreach ($entry in "content.js", "background.js", "ai-bridge.js", "options/options.js") {
+  & node --check (Join-Path $root "src/$entry")
+  if ($LASTEXITCODE -ne 0) { throw "Syntax error in $entry" }
+}
 
 Write-Host "Generated src/content.js, src/background.js and src/ai-bridge.js"

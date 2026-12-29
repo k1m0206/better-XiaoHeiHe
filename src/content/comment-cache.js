@@ -1,35 +1,54 @@
 // 评论页数据读取和帖子详情缓存。
 // 本文件由上一级模块继续等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
-  function fetchCommentPageData(linkId, page, options = {}) {
-    return Promise.all([
-      loadEmojis(),
-      (options.identityOnly ? fetchCommentApiJsonWithIdentity : fetchCommentApiJson)(
-        (requestOptions) => buildCommentApiUrl(linkId, page, requestOptions)
-      )
-    ]).then(([, data]) => {
-      if (data?.status === "ok") {
-        cacheLinkDetailFromApiData(linkId, data);
-      }
-      return data;
-    });
+  const pendingCommentRequests = new Map();
+  const queuedCommentRequests = [];
+  const COMMENT_REQUEST_LIMIT = 4;
+  let runningCommentRequests = 0;
+
+  async function runCommentRequest(key, request) {
+    if (runningCommentRequests >= COMMENT_REQUEST_LIMIT) {
+      await new Promise((resume) => queuedCommentRequests.push(resume));
+    } else {
+      runningCommentRequests++;
+    }
+    try {
+      return await request();
+    } finally {
+      pendingCommentRequests.delete(key);
+      const resume = queuedCommentRequests.shift();
+      if (resume) resume();
+      else runningCommentRequests--;
+    }
   }
 
-  function getPlainTextFromHtml(html) {
+  function fetchCommentPageData(linkId, page, options = {}) {
+    const key = `${linkId}:${page}:${Boolean(options.identityOnly)}`;
+    if (!pendingCommentRequests.has(key)) {
+      const request = runCommentRequest(key, async () => {
+        const fetchPage = options.identityOnly ? fetchCommentApiJsonWithIdentity : fetchCommentApiJson;
+        const [, data] = await Promise.all([
+          loadEmojis(),
+          fetchPage((requestOptions) => buildCommentApiUrl(linkId, page, requestOptions))
+        ]);
+        if (data?.status === "ok") cacheLinkDetailFromApiData(linkId, data);
+        return data;
+      });
+      pendingCommentRequests.set(key, request);
+    }
+    return pendingCommentRequests.get(key);
+  }
+
+  function parseLinkHtml(html) {
     const template = document.createElement("template");
     template.innerHTML = String(html || "");
     const blockTexts = Array.from(template.content.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, blockquote"))
       .map((node) => node.textContent?.replace(/\s+/g, " ").trim())
       .filter(Boolean);
     const text = blockTexts.length ? blockTexts.join("\n") : template.content.textContent;
-    return String(text || "").replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-  }
-
-  function getImageUrlsFromHtml(html) {
-    const template = document.createElement("template");
-    template.innerHTML = String(html || "");
-    return Array.from(template.content.querySelectorAll("img"))
+    const imageUrls = Array.from(template.content.querySelectorAll("img"))
       .map((image) => image.getAttribute("data-original") || image.getAttribute("src") || "")
       .filter(Boolean);
+    return { content: String(text || "").replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim(), imageUrls };
   }
 
   function uniqueStrings(values) {
@@ -53,8 +72,9 @@
           }
 
           if (part.type === "html" && part.text) {
-            textParts.push(getPlainTextFromHtml(part.text));
-            imageUrls.push(...getImageUrlsFromHtml(part.text));
+            const html = parseLinkHtml(part.text);
+            textParts.push(html.content);
+            imageUrls.push(...html.imageUrls);
           } else if (part.type === "text" && part.text) {
             textParts.push(String(part.text).trim());
           } else if (part.type === "img" && part.url) {
@@ -69,9 +89,8 @@
       // Fall back to treating the field as plain HTML/text.
     }
 
-    result.content = getPlainTextFromHtml(rawText) || String(rawText).trim();
-    result.imageUrls = getImageUrlsFromHtml(rawText);
-    return result;
+    const html = parseLinkHtml(rawText);
+    return { content: html.content || String(rawText).trim(), imageUrls: html.imageUrls };
   }
 
   function getLinkDetailFromApiLink(link) {
@@ -139,7 +158,8 @@
     }
 
     const state = commentCache.get(linkId) || { commentGroups: [] };
-    if (options.onlyIfEmpty && state.commentGroups?.length) {
+    // 同一响应可能同时被预览和 AI 总结消费，不能再次追加分页。
+    if ((options.onlyIfEmpty && state.commentGroups?.length) || (page > 1 && state.page >= page)) {
       return state;
     }
 
@@ -151,7 +171,7 @@
     state.commentGroups = page === 1 ? pageGroups : (state.commentGroups || []).concat(pageGroups);
     state.commentCount = data.result?.link?.comment_num || data.result?.total_floor_num || state.commentCount;
     state.linkCreateAt = getLinkCreateTime(data.result?.link) || state.linkCreateAt;
-    state.page = Math.max(Number(state.page) || 0, page);
+    state.page = page;
     state.failed = false;
     state.loadMoreFailed = false;
     state.loadingMore = false;
@@ -161,3 +181,5 @@
   }
 
   function delay(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }

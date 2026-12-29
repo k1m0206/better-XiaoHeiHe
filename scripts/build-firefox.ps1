@@ -30,31 +30,7 @@ function Write-BuildLog {
     Add-Content -LiteralPath $LogPath -Value $Message
 }
 
-function New-ExtensionZip {
-    param(
-        [string]$SourceDir,
-        [string]$DestinationPath
-    )
-
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-    $archive = [System.IO.Compression.ZipFile]::Open($DestinationPath, [System.IO.Compression.ZipArchiveMode]::Create)
-    try {
-        Get-ChildItem -LiteralPath $SourceDir -Recurse -File | ForEach-Object {
-            $relativePath = $_.FullName.Substring($SourceDir.Length).TrimStart([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-            $entryName = $relativePath.Replace([System.IO.Path]::DirectorySeparatorChar, "/").Replace([System.IO.Path]::AltDirectorySeparatorChar, "/")
-            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive,
-                $_.FullName,
-                $entryName,
-                [System.IO.Compression.CompressionLevel]::Optimal
-            ) | Out-Null
-        }
-    } finally {
-        $archive.Dispose()
-    }
-}
+. (Join-Path $PSScriptRoot "package-files.ps1")
 
 try {
     # 0. 准备目录
@@ -66,26 +42,8 @@ try {
     Write-BuildLog "Generating source bundles..."
     & (Join-Path $PSScriptRoot "build-source-bundles.ps1")
 
-    # 1. 清理上次构建
-    Write-BuildLog "Cleaning previous build..."
-    if (Test-Path $TempPackageDir) {
-        Remove-Item -LiteralPath $TempPackageDir -Recurse -Force
-    }
-
-    # 2. 创建临时打包目录
-    Write-BuildLog "Creating temporary package directory..."
-    New-Item -ItemType Directory -Force -Path $TempPackageDir | Out-Null
-
-    # 3. 复制扩展文件（只打包入口文件，不包含模块源码子目录）
     Write-BuildLog "Copying extension files..."
-    $TempSrcDir = Join-Path $TempPackageDir "src"
-    New-Item -ItemType Directory -Force -Path $TempSrcDir | Out-Null
-    Get-ChildItem -Path (Join-Path $RootDir "src") -File -Filter "*.js" | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $TempSrcDir
-    }
-    Copy-Item -LiteralPath (Join-Path $RootDir "assets") -Destination $TempPackageDir -Recurse
-    Copy-Item -LiteralPath (Join-Path $RootDir "_locales") -Destination $TempPackageDir -Recurse
-    Copy-Item -LiteralPath (Join-Path $RootDir "manifest-firefox.json") -Destination (Join-Path $TempPackageDir "manifest.json")
+    Copy-ExtensionPackage -Destination $TempPackageDir -Manifest "manifest-firefox.json"
 
     # 4. 读取版本号
     Write-BuildLog "Generating filename..."
@@ -98,6 +56,7 @@ try {
     if ($WebExt) {
         Write-BuildLog "Linting with web-ext..."
         & $WebExt lint --source-dir $TempPackageDir
+        if ($LASTEXITCODE -ne 0) { throw "web-ext lint failed" }
     } else {
         Write-BuildLog "web-ext was not found in PATH. Skipping lint and continuing package build."
     }
@@ -131,7 +90,9 @@ try {
     # 保留解包目录供 about:debugging 临时加载
     if ($CleanPackage -and (Test-Path $TempPackageDir)) {
         Write-BuildLog "Cleaning up temporary directory..."
-        Remove-Item -LiteralPath $TempPackageDir -Recurse -Force
+        if ((Resolve-Path -LiteralPath $TempPackageDir).Path -eq (Join-Path $RootDir "build\firefox-package")) {
+            Remove-Item -LiteralPath $TempPackageDir -Recurse -Force
+        }
     } elseif (Test-Path $TempPackageDir) {
         Write-BuildLog ("Temporary add-on directory kept for debugging: {0}" -f $TempPackageDir)
     }

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 接入配置 · Better 小黑盒</title>
+  <link rel="stylesheet" href="options.css">
+  <script defer src="../shared/constants.js"></script>
+  <script defer src="../shared/normalizers.js"></script>
+  <script defer src="options.js"></script>
+</head>
+<body>
+  <main hidden>
+    <header><img width="32" height="32" src="../../assets/icons/icon32.png" alt="">Better 小黑盒</header>
+    <h1>AI 接入配置</h1>
+    <p>保存后，回到小黑盒的「AI 总结」设置中选择模型并测试连通。</p>
+    <form>
+      <fieldset disabled>
+        <label>服务商类型
+          <select id="provider">
+            <option value="openai-compatible">OpenAI 兼容 · Chat Completions</option>
+            <option value="openai-responses">OpenAI · Responses</option>
+            <option value="anthropic">Anthropic · Messages</option>
+            <option value="gemini">Gemini · Generate Content</option>
+          </select>
+        </label>
+        <label>Base URL<input id="url" type="url" required autocomplete="off" spellcheck="false"></label>
+        <label>API Key<input id="key" type="password" autocomplete="new-password" spellcheck="false"></label>
+        <p>密钥保存在此浏览器的扩展存储中。请确认服务地址可信，密钥会随请求发送到该地址。</p>
+        <div class="actions">
+          <label id="clear-row" hidden><input id="clear" type="checkbox">清除已保存的密钥</label>
+          <button type="submit">保存配置</button>
+        </div>
+      </fieldset>
+      <output role="status" aria-live="polite"></output>
+    </form>
+  </main>
+</body>
+</html>

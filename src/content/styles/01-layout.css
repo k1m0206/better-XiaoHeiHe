@@ -1,0 +1,283 @@
+.${HOME_LAYOUT_CLASS} body,
+.${HOME_LAYOUT_CLASS} #app,
+.${HOME_LAYOUT_CLASS} .app,
+.${HOME_LAYOUT_CLASS} .hb-website__app,
+.${HOME_LAYOUT_CLASS} .hb-page__app,
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-website__container,
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout__main,
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout-main__container,
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout__content,
+.${HOME_LAYOUT_CLASS} #page-bbs-community,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .content,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .content > main,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .content > main > .list,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .hb-cpt__scroll-list,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .hb-bbs-home,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .bbs-home__content-list,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .bbs-home__content-item {
+  box-sizing: border-box !important;
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  transform: none !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  width: 100% !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-website__container,
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout__main,
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout-main__container,
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout__content,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .content,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .content > main,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .content > main > .list {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  transform: none !important;
+  margin-right: 0 !important;
+  margin-left: 0 !important;
+  padding-left: clamp(12px, 4vw, 48px) !important;
+  padding-right: clamp(12px, 4vw, 48px) !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout__content--left {
+  flex: 1 1 0 !important;
+  max-width: none !important;
+  width: 100% !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-page__app .content,
+.${HOME_LAYOUT_CLASS} .hb-page__app .content > .list,
+.${HOME_LAYOUT_CLASS} .hb-page__app main.list,
+.${HOME_LAYOUT_CLASS} #page-topic-link,
+.${HOME_LAYOUT_CLASS} #page-topic-link .topic-link__content,
+.${HOME_LAYOUT_CLASS} #page-topic-link .topic-link__main,
+.${HOME_LAYOUT_CLASS} #page-topic-link .topic-link__panel {
+  box-sizing: border-box !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  width: 100% !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout-main__container--main,
+.${HOME_LAYOUT_CLASS} .hb-view-header .hb-layout-main__container--main,
+.${HOME_LAYOUT_CLASS} .hb-cpt__scroll-list,
+.${HOME_LAYOUT_CLASS} .hb-bbs-home,
+.${HOME_LAYOUT_CLASS} .bbs-home__content-item,
+.${HOME_LAYOUT_CLASS} .bbs-home__content-list,
+.${HOME_LAYOUT_CLASS} .topic-link__item,
+.${HOME_LAYOUT_CLASS} .topic-link__list {
+  box-sizing: border-box !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  width: 100% !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-page__app .content > .list,
+.${HOME_LAYOUT_CLASS} .hb-page__app main.list,
+.${HOME_LAYOUT_CLASS} .hb-cpt__scroll-list.hb-bbs-home {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  transform: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-topic-link .topic-link__list {
+  position: relative !important;
+  left: auto !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  transform: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-topic-link .topic-link__header,
+.${HOME_LAYOUT_CLASS} #page-topic-link .topic-link__filter-row {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-right: 0 !important;
+  margin-left: 0 !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-cpt__scroll-list.hb-bbs-home,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .hb-cpt__scroll-list.hb-bbs-home {
+  position: relative !important;
+  left: calc(50% - 50vw) !important;
+  width: var(--better-feed-total-width, 92vw) !important;
+  max-width: calc(100vw - 24px) !important;
+  flex: 0 1 var(--better-feed-total-width, 92vw) !important;
+  margin-right: 0 !important;
+  margin-left: max(12px, calc(50vw - var(--better-feed-half-width, 46vw))) !important;
+  transform: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-cpt__scroll-list.hb-bbs-home > .bbs-home__topic-list-wrapper,
+.${HOME_LAYOUT_CLASS} .hb-cpt__scroll-list.hb-bbs-home > .bbs-home__content-list {
+  position: relative !important;
+  left: auto !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  flex: 0 0 auto !important;
+  margin-right: 0 !important;
+  margin-left: 0 !important;
+  transform: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-bbs-list > .content > .list {
+  box-sizing: border-box !important;
+  position: relative !important;
+  left: calc(50% - 50vw) !important;
+  width: var(--better-feed-total-width, 92vw) !important;
+  min-width: 0 !important;
+  max-width: calc(100vw - 24px) !important;
+  flex: 0 1 var(--better-feed-total-width, 92vw) !important;
+  margin-right: 0 !important;
+  margin-left: max(12px, calc(50vw - var(--better-feed-half-width, 46vw))) !important;
+  transform: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-bbs-list > .content > .list > .hb-search-result,
+.${HOME_LAYOUT_CLASS} #page-bbs-list .search-result__list.general {
+  box-sizing: border-box !important;
+  position: relative !important;
+  left: auto !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  flex: 0 1 100% !important;
+  margin-right: 0 !important;
+  margin-left: 0 !important;
+  transform: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-bbs-list .hb-search-result .search-result__tab-header {
+  box-sizing: border-box !important;
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  z-index: 1;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin: 0 0 14px !important;
+  transform: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-bbs-list .hb-search-result .search-result__tab-header .hb-cpt__pagination-outer,
+.${HOME_LAYOUT_CLASS} #page-bbs-list .hb-search-result .search-result__tab-header .hb-cpt__pagination-inner {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-cpt__scroll-list.hb-bbs-home,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .hb-cpt__scroll-list.hb-bbs-home,
+.${HOME_LAYOUT_CLASS} #page-bbs-list > .content > .list {
+  flex-shrink: 0 !important;
+}
+
+.${HOME_LAYOUT_CLASS} .bbs-home__topic-list-wrapper,
+.${HOME_LAYOUT_CLASS} .bbs-home__topic-list,
+.${HOME_LAYOUT_CLASS} .bbs-home__topic-list .hb-cpt__pagination-outer {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  width: 100% !important;
+}
+
+.${HOME_LAYOUT_CLASS} .bbs-home__topic-list .hb-cpt__pagination-inner {
+  display: flex !important;
+  min-width: 0 !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none;
+}
+
+.${HOME_LAYOUT_CLASS} .bbs-home__topic-list .hb-cpt__pagination-inner::-webkit-scrollbar {
+  display: none;
+}
+
+.${HOME_LAYOUT_CLASS} .bbs-community__search-module {
+  display: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-bbs-community::before,
+.${HOME_LAYOUT_CLASS} #page-topic-link::before,
+.${HOME_LAYOUT_CLASS} #page-bbs-list::before {
+  content: none !important;
+  display: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} #page-bbs-community .list::before,
+.${HOME_LAYOUT_CLASS} #page-bbs-list > .content > .list::before {
+  content: none !important;
+  display: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} .bbs-home__topic-item {
+  flex: 0 0 auto !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-layout__content--right,
+.${HOME_LAYOUT_CLASS} .cpt-right-side,
+.${HOME_LAYOUT_CLASS} .bbs-community-hot-topic,
+.${HOME_LAYOUT_CLASS} .hot-search,
+.${HOME_LAYOUT_CLASS} .right-side-default.default-content,
+.${HOME_LAYOUT_CLASS} .hb-layout__content > [class*="right"],
+.${HOME_LAYOUT_CLASS} .hb-layout__content > [class*="side"],
+.${HOME_LAYOUT_CLASS} .hb-layout-main__container--left:empty,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .cpt-right-side,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .cpt-right-side.right,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .right-side-default,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .right-side-default.default-content,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .dynamic-content,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .bbs-community-hot-topic,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .qr-section,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .app-links,
+.${HOME_LAYOUT_CLASS} #page-bbs-community .footer-info {
+  display: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} .hb-website__container > .hb-layout-main__container--left,
+.${HOME_LAYOUT_CLASS} .hb-layout__main > .hb-layout-main__container--left:has(.hb-websit__left-section),
+.${HOME_LAYOUT_CLASS} .hb-page__app .hb-layout-main__container--left:has(.hb-websit__left-section) {
+  display: none !important;
+}
+
+.${HOME_LAYOUT_CLASS} .${TOP_MENU_CLASS} {
+  box-sizing: border-box;
+  display: flex;
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+  margin: 0 10px 0 0;
+  order: -1;
+}
+
+.${HOME_LAYOUT_CLASS} .${TOP_MENU_TOGGLE_CLASS} {
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: #f3f4f5;
+  color: #14191e;
+  cursor: pointer;
+  font-size: 20px;
+}
+
+.${HOME_LAYOUT_CLASS} .${TOP_MENU_TOGGLE_CLASS}:hover {
+  background: #eceff2;
+}

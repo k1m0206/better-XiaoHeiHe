@@ -6,8 +6,13 @@
     });
   }
 
+  let observeCommentText;
+  let routeRefreshTimer;
+
   function handlePage() {
-    const currentLinkPagePath = isLinkPage()
+    observeCommentText?.();
+    const linkPage = isLinkPage();
+    const currentLinkPagePath = linkPage
       ? `${window.location.pathname}${window.location.search}${window.location.hash}`
       : "";
     const isNewLinkPage = Boolean(currentLinkPagePath)
@@ -41,12 +46,12 @@
     ensureLinkPageToolbar();
 
     document.documentElement.classList.add(HOME_LAYOUT_CLASS);
-    document.documentElement.classList.toggle(LINK_DETAIL_LAYOUT_CLASS, isLinkPage());
+    document.documentElement.classList.toggle(LINK_DETAIL_LAYOUT_CLASS, linkPage);
     applyFeedLayoutSettings();
     moveLeftMenuToTop();
     moveSearchHotListToLeftSidebar();
     removeRightContent();
-    if (isLinkPage()) {
+    if (linkPage) {
       if (isNewLinkPage) {
         removeLinkPageRelatedContent();
       }
@@ -78,15 +83,15 @@
     scheduled = true;
     window.requestAnimationFrame(() => {
       scheduled = false;
-      handlingPage = true;
+      pendingFeedItems.clear();
       handlePage();
-      handlingPage = false;
     });
   }
 
   function scheduleHandlePageAfterRoute() {
-    window.setTimeout(scheduleHandlePage, 0);
-    window.setTimeout(scheduleHandlePage, 120);
+    scheduleHandlePage();
+    window.clearTimeout(routeRefreshTimer);
+    routeRefreshTimer = window.setTimeout(scheduleHandlePage, 120);
   }
 
   function scheduleLinkPageFilterRefresh() {
@@ -97,12 +102,17 @@
     if (linkPageFilterRefreshTimer) {
       window.clearTimeout(linkPageFilterRefreshTimer);
     }
-    window.requestAnimationFrame(() => {
-      moveLinkPageRelatedContent();
-      updateLinkPageFilterControls();
-    });
+    if (!linkFilterFrame) {
+      linkFilterFrame = window.requestAnimationFrame(() => {
+        linkFilterFrame = 0;
+        if (!isLinkPage()) return;
+        moveLinkPageRelatedContent();
+        updateLinkPageFilterControls();
+      });
+    }
     linkPageFilterRefreshTimer = window.setTimeout(() => {
       linkPageFilterRefreshTimer = null;
+      if (!isLinkPage()) return;
       moveLinkPageRelatedContent();
       ensureLinkPageFilterControls();
       updateLinkPageFilterControls();
@@ -118,7 +128,7 @@
     const target = mutation.target?.nodeType === Node.ELEMENT_NODE
       ? mutation.target
       : mutation.target?.parentElement;
-    return mutationNodeMatches(target, selector);
+    return target?.matches(selector);
   }
 
   function shouldRefreshLinkPageForMutations(mutations) {
@@ -157,64 +167,92 @@
     });
   }
 
-  function shouldRefreshHeaderChromeForMutations(mutations) {
-    const headerChromeSelector = [
-      ".hb-view-header .message-center__btn",
-      ".nav-actions .publish-btn",
-      ".nav .nav-links"
-    ].join(", ");
+  const pendingFeedItems = new Set();
+  let feedFrame = 0;
+  let linkFilterFrame = 0;
+  const pageMountSelector = [
+    ".hb-view-header .message-center__btn", ".nav-actions .publish-btn", ".nav .nav-links",
+    ".link-comment", ".hb-bbs-home", ".bbs-home__content-list", ".hb-website__container", ".hb-view-catalog__button"
+  ].join(", ");
 
-    return mutations.some((mutation) => {
-      if (mutationTargetMatches(mutation, headerChromeSelector)) {
-        return true;
+  function collectFeedChanges(mutations) {
+    for (const mutation of mutations) {
+      const target = mutation.target;
+      if (mutation.type === "attributes") {
+        if (indexedFeedIds.has(target) || target.matches(FEED_ITEM_SELECTOR)) pendingFeedItems.add(target);
+        continue;
       }
+      // 视频、等级和图片可能比外层链接晚挂载。
+      const owner = target.closest?.(FEED_ITEM_SELECTOR);
+      if (owner) {
+        if (!target.closest(".better-ai-summary-button, .better-link-publish-time, .better-feed-fallback-images")) {
+          pendingFeedItems.add(owner);
+        }
+        continue;
+      }
+      if (target.closest?.(`.${PREVIEW_CLASS}`)) continue;
+      for (const node of mutation.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if (node.matches(FEED_ITEM_SELECTOR)) {
+          if (!indexedFeedIds.has(node) || !node.closest(`.${ROW_CLASS}`)) pendingFeedItems.add(node);
+          continue;
+        }
+        if (node.matches(`.${PREVIEW_CLASS}`)) continue;
+        if (mutationNodeMatches(node, pageMountSelector)) scheduleHandlePage();
+        node.querySelectorAll(FEED_ITEM_SELECTOR).forEach((item) => {
+          if (!indexedFeedIds.has(item) || !item.closest(`.${ROW_CLASS}`)) pendingFeedItems.add(item);
+        });
+      }
+    }
 
-      const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
-      return changedNodes.some((node) => mutationNodeMatches(node, headerChromeSelector));
-    });
-  }
-
-  function shouldRefreshHomePageForMutations(mutations) {
-    const homeStructureSelector = [
-      FEED_ITEM_SELECTOR,
-      `.${ROW_CLASS}`,
-      ".hb-bbs-home",
-      ".bbs-home__content-list",
-      ".bbs-home__content-item",
-      ".bbs-content__video_wrapper"
-    ].join(", ");
-
-    return mutations.some((mutation) => {
-      const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
-      return changedNodes.some((node) => mutationNodeMatches(node, homeStructureSelector));
+    if (feedFrame || !pendingFeedItems.size) return;
+    feedFrame = window.requestAnimationFrame(() => {
+      feedFrame = 0;
+      const items = [...pendingFeedItems];
+      pendingFeedItems.clear();
+      if (!isEnhancedPage() || isLinkPage()) return;
+      for (const item of items) if (item.isConnected) enhanceFeedItem(item);
     });
   }
 
   function observePage() {
     const observer = new MutationObserver((mutations) => {
-      if (handlingPage) {
-        return;
+      // Vue 移动现有节点时它仍在文档内，不能解除其索引。
+      const previousSize = feedItemsById.size;
+      for (const mutation of mutations) {
+        if (mutation.target.closest?.(`.${PREVIEW_CLASS}`)) continue;
+        for (const node of mutation.removedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE || node.isConnected) continue;
+          if (indexedFeedIds.has(node)) detachFeedItem(node);
+          if (feedItemsById.size && node.childElementCount) {
+            node.querySelectorAll(FEED_ITEM_SELECTOR).forEach(detachFeedItem);
+          }
+        }
       }
+      if (previousSize !== feedItemsById.size) {
+        commentCache.trim();
+        aiSummaryCache.trim();
+      }
+      if (!isEnhancedPage()) return;
       if (isLinkPage()) {
-        if (shouldRefreshHeaderChromeForMutations(mutations)) {
+        if (mutations.some((m) => Array.from(m.addedNodes).some((node) => mutationNodeMatches(node, pageMountSelector)))) {
           scheduleHandlePage();
         }
-        if (shouldRefreshLinkPageForMutations(mutations)) {
-          scheduleLinkPageFilterRefresh();
-        }
-        return;
-      }
-
-      if (shouldRefreshHomePageForMutations(mutations)) {
-        scheduleHandlePage();
-        scheduleLinkPageFilterRefresh();
+        if (shouldRefreshLinkPageForMutations(mutations)) scheduleLinkPageFilterRefresh();
+      } else {
+        collectFeedChanges(mutations);
       }
     });
     observer.observe(document.documentElement, {
-      childList: true,
-      characterData: true,
-      subtree: true
+      childList: true, subtree: true, attributeFilter: ["href"]
     });
+    // 只有详情评论需要监听纯文本变化。
+    const textObserver = new MutationObserver(scheduleLinkPageFilterRefresh);
+    return () => {
+      textObserver.disconnect();
+      const comments = isLinkPage() && document.querySelector(".link-comment");
+      if (comments) textObserver.observe(comments, { characterData: true, subtree: true });
+    };
   }
 
   function installRouteHooks() {
@@ -288,45 +326,23 @@
       }
     });
 
+    const syncByKey = new Map([
+      [HIDE_CY_COMMENTS_STORAGE_KEY, syncHideCyCommentsState],
+      [BLOCKED_KEYWORDS_STORAGE_KEY, syncBlockedKeywordsState],
+      [LEVEL_FILTERS_STORAGE_KEY, syncLevelFiltersState],
+      [COMMENT_PREVIEW_SORT_STORAGE_KEY, syncCommentPreviewSortState],
+      [VIDEO_POSTS_BLOCKED_STORAGE_KEY, syncVideoPostsBlockedState],
+      [UI_STATE_STORAGE_KEY, syncUiState],
+      [COMMENT_EMOJI_USAGE_STORAGE_KEY, syncEmojiUsageStats],
+      [FEED_LAYOUT_SETTINGS_STORAGE_KEY, syncFeedLayoutSettings],
+      [HOT_SEARCH_DISABLED_STORAGE_KEY, syncHotSearchDisabledState],
+      [SIMILAR_CONTENT_DISABLED_STORAGE_KEY, syncSimilarContentDisabledState],
+      [RECOMMENDED_COMMUNITIES_DISABLED_STORAGE_KEY, syncRecommendedCommunitiesDisabledState],
+      [BROWSE_HISTORY_STORAGE_KEY, syncBrowseHistoryState]
+    ]);
     window.addEventListener(LOCAL_SETTINGS_CHANGED_EVENT, (event) => {
-      const detail = parseEventDetail(event.detail);
-      const values = detail.values || {};
-      if (Object.prototype.hasOwnProperty.call(values, HIDE_CY_COMMENTS_STORAGE_KEY)) {
-        syncHideCyCommentsState(values[HIDE_CY_COMMENTS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, BLOCKED_KEYWORDS_STORAGE_KEY)) {
-        syncBlockedKeywordsState(values[BLOCKED_KEYWORDS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, LEVEL_FILTERS_STORAGE_KEY)) {
-        syncLevelFiltersState(values[LEVEL_FILTERS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, COMMENT_PREVIEW_SORT_STORAGE_KEY)) {
-        syncCommentPreviewSortState(values[COMMENT_PREVIEW_SORT_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, VIDEO_POSTS_BLOCKED_STORAGE_KEY)) {
-        syncVideoPostsBlockedState(values[VIDEO_POSTS_BLOCKED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, UI_STATE_STORAGE_KEY)) {
-        syncUiState(values[UI_STATE_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, COMMENT_EMOJI_USAGE_STORAGE_KEY)) {
-        syncEmojiUsageStats(values[COMMENT_EMOJI_USAGE_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, FEED_LAYOUT_SETTINGS_STORAGE_KEY)) {
-        syncFeedLayoutSettings(values[FEED_LAYOUT_SETTINGS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, HOT_SEARCH_DISABLED_STORAGE_KEY)) {
-        syncHotSearchDisabledState(values[HOT_SEARCH_DISABLED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, SIMILAR_CONTENT_DISABLED_STORAGE_KEY)) {
-        syncSimilarContentDisabledState(values[SIMILAR_CONTENT_DISABLED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, RECOMMENDED_COMMUNITIES_DISABLED_STORAGE_KEY)) {
-        syncRecommendedCommunitiesDisabledState(values[RECOMMENDED_COMMUNITIES_DISABLED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, BROWSE_HISTORY_STORAGE_KEY)) {
-        syncBrowseHistoryState(values[BROWSE_HISTORY_STORAGE_KEY]);
-      }
+      const { values } = parseEventDetail(event.detail);
+      for (const [key, value] of Object.entries(values || {})) syncByKey.get(key)?.(value);
     });
   }
 
@@ -460,44 +476,32 @@
 
   function installAiSettingsSync() {
     window.addEventListener(OPEN_PAGE_SETTINGS_EVENT, handleOpenPageSettings);
+    window.addEventListener(AI_CONNECTION_RESIZE_EVENT, repositionSettingsPanelIfOpen);
     window.addEventListener(AI_SETTINGS_EVENT, (event) => {
-      let settingsDetail = {};
-      try {
-        settingsDetail = typeof event.detail === "string" ? JSON.parse(event.detail) : (event.detail || {});
-      } catch {
-        settingsDetail = {};
-      }
-      const previousSummaryConfigKey = JSON.stringify({
-        enabled: aiSettings.enabled,
-        provider: aiSettings.provider,
-        baseUrl: aiSettings.baseUrl,
-        model: aiSettings.model,
-        apiKey: aiSettings.apiKey,
-        allowEmoji: aiSettings.allowEmoji,
-        summaryPrompt: aiSettings.summaryPrompt
-      });
-      aiSettings = normalizeAiSettings(settingsDetail);
-      const nextSummaryConfigKey = JSON.stringify({
-        enabled: aiSettings.enabled,
-        provider: aiSettings.provider,
-        baseUrl: aiSettings.baseUrl,
-        model: aiSettings.model,
-        apiKey: aiSettings.apiKey,
-        allowEmoji: aiSettings.allowEmoji,
-        summaryPrompt: aiSettings.summaryPrompt
-      });
-      if (nextSummaryConfigKey !== previousSummaryConfigKey) {
-        aiSummaryCache.clear();
-      }
+      const previous = aiSettings;
+      aiSettings = normalizeAiSettings(parseEventDetail(event.detail));
+      const connectionChanged = previous.connectionRevision !== aiSettings.connectionRevision;
+      const changed = summaryConfigChanged(previous, aiSettings);
+      // 保存偏好的回执无需重建面板，否则会销毁表单及正在显示的模型请求结果。
+      if (!changed && previous.autoPopup === aiSettings.autoPopup) return;
+      if (changed) aiSummaryCache.clear();
       const settingsPanel = document.querySelector(`.${SETTINGS_PANEL_CLASS}`);
       const isEditingAiSettings = activeSettingsTab === SETTINGS_TABS.AI
         && settingsPanel
         && !settingsPanel.hidden
         && settingsPanel.contains(document.activeElement);
-      if (!isEditingAiSettings) {
+      if (connectionChanged && settingsPanel?.querySelector(".better-settings__connection-host")) {
+        // 保存后仅更新模型和状态，保留 iframe 内的反馈与面板滚动位置。
+        syncAiConnectionDot("ai", aiSettings);
+        fillAiModelOptions(settingsPanel, []);
+        loadCachedAiModelOptions(settingsPanel);
+        const status = settingsPanel.querySelector(".better-settings__message");
+        status.textContent = aiSettings.model ? "可测试连通" : "请拉取或填写模型";
+        status.style.color = "";
+      } else if (!isEditingAiSettings) {
         renderSettingsPanel();
       }
-      syncAiSummaryButtons();
+      if (changed) syncAiSummaryButtons();
     });
     window.addEventListener(AI_CHAT_RESPONSE_EVENT, handleAiChatResponse);
     window.dispatchEvent(new CustomEvent(AI_SETTINGS_REQUEST_EVENT));
@@ -518,7 +522,7 @@
     await loadLocalSettingsState();
     installAiSettingsSync();
     scheduleHandlePage();
-    observePage();
+    observeCommentText = observePage();
     installRouteHooks();
   }
 

@@ -20,8 +20,8 @@
 
   function readAiSettings() {
     return new Promise((resolve) => {
-      chrome.storage.local.get(AI_SETTINGS_STORAGE_KEY, (result) => {
-        resolve(normalizeAiSettings(result?.[AI_SETTINGS_STORAGE_KEY]));
+      chrome.storage.local.get([AI_SETTINGS_STORAGE_KEY, AI_PREFERENCES_STORAGE_KEY], (result) => {
+        resolve(mergeStoredAiSettings(result));
       });
     });
   }
@@ -55,7 +55,8 @@
   }
 
   async function fetchJson(url, options) {
-    const response = await fetch(url, options);
+    // 不跟随跨地址重定向，避免将接入凭据带往未指定的目标。
+    const response = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(55000) });
     const data = await readJsonResponse(response);
     if (!response.ok) {
       throw new Error(String(getProviderError(data, response)));
@@ -221,8 +222,8 @@
     return parseGeminiContent(data);
   }
 
-  async function requestChat(detail, overrideSettings = null) {
-    const settings = overrideSettings ? normalizeAiSettings(overrideSettings) : await readAiSettings();
+  async function requestChat(detail) {
+    const settings = await readAiSettings();
     if (!settings.enabled || !settings.baseUrl || !settings.model) {
       return { ok: false, error: "请先开启 AI，并填写 Base URL 和模型" };
     }
@@ -297,8 +298,8 @@
     return parseGeminiModels(data);
   }
 
-  async function listModels(overrideSettings = null) {
-    const settings = normalizeAiSettings(overrideSettings || await readAiSettings());
+  async function listModels() {
+    const settings = await readAiSettings();
     if (!settings.baseUrl) {
       return { ok: false, error: "请先填写 Base URL" };
     }

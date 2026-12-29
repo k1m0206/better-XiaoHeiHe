@@ -131,10 +131,11 @@
   function getAiSettingsFormValues(panel) {
     return normalizeAiSettings({
       enabled: panel.querySelector(".better-settings__ai-enabled")?.checked ?? aiSettings.enabled,
-      provider: panel.querySelector(".better-settings__ai-provider")?.value ?? aiSettings.provider,
-      baseUrl: panel.querySelector(".better-settings__ai-base-url")?.value ?? aiSettings.baseUrl,
+      provider: aiSettings.provider,
+      baseUrl: aiSettings.baseUrl,
+      hasApiKey: aiSettings.hasApiKey,
+      connectionRevision: aiSettings.connectionRevision,
       model: panel.querySelector(".better-settings__ai-model")?.value ?? aiSettings.model,
-      apiKey: panel.querySelector(".better-settings__ai-api-key")?.value ?? aiSettings.apiKey,
       allowEmoji: panel.querySelector(".better-settings__ai-allow-emoji")?.checked ?? aiSettings.allowEmoji,
       autoPopup: panel.querySelector(".better-settings__ai-auto-popup")?.checked ?? aiSettings.autoPopup,
       summaryPrompt: panel.querySelector(".better-settings__ai-summary-prompt")?.value ?? aiSettings.summaryPrompt
@@ -146,7 +147,7 @@
       settings?.provider || "",
       settings?.baseUrl || "",
       settings?.model || "",
-      settings?.apiKey || ""
+      settings?.connectionRevision || 0
     ].join("\n");
   }
 
@@ -199,24 +200,16 @@
 
   function saveAiSettingsFromPanel(panel) {
     const nextSettings = getAiSettingsFormValues(panel);
-    const shouldClearSummaryCache = [
-      "enabled",
-      "provider",
-      "baseUrl",
-      "model",
-      "apiKey",
-      "allowEmoji",
-      "summaryPrompt"
-    ].some((key) => nextSettings[key] !== aiSettings[key]);
+    const shouldClearSummaryCache = summaryConfigChanged(aiSettings, nextSettings);
     aiSettings = nextSettings;
     syncAiConnectionDot("ai", nextSettings);
     if (shouldClearSummaryCache) {
       aiSummaryCache.clear();
+      syncAiSummaryButtons();
     }
     window.dispatchEvent(new CustomEvent(AI_SETTINGS_SAVE_EVENT, {
-      detail: JSON.stringify(nextSettings)
+      detail: JSON.stringify(aiPreferences(nextSettings))
     }));
-    syncAiSummaryButtons();
     const status = panel.querySelector(".better-settings__message");
     if (status) {
       status.textContent = "已保存";
@@ -247,15 +240,7 @@
     panel?.querySelectorAll(".better-settings__textarea").forEach(syncAutoHeightTextarea);
   }
 
-  function renderAiProviderOptions() {
-    const options = [
-      [AI_PROVIDERS.OPENAI_COMPATIBLE, "OpenAI Compatible · Chat Completions"],
-      [AI_PROVIDERS.OPENAI_RESPONSES, "OpenAI · Responses"],
-      [AI_PROVIDERS.ANTHROPIC, "Anthropic · Messages"],
-      [AI_PROVIDERS.GEMINI, "Gemini · Generate Content"]
-    ];
-    return options.map(([value, label]) => `
-      <option value="${escapeHtml(value)}"${aiSettings.provider === value ? " selected" : ""}>${escapeHtml(label)}</option>
-    `).join("");
+  function summaryConfigChanged(previous, next) {
+    return ["enabled", "provider", "baseUrl", "model", "connectionRevision", "allowEmoji", "summaryPrompt"]
+      .some((key) => previous[key] !== next[key]);
   }
-

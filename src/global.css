@@ -1,0 +1,4 @@
+/* 导航栏下载入口在所有小黑盒页面隐藏，独立于社区布局。 */
+.nav-actions > .nav-downloads {
+  display: none !important;
+}

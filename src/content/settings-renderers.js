@@ -25,16 +25,9 @@
               <span class="better-settings__connection-title">接入配置 ${renderAiConnectionDot("ai", aiSettings)}</span>
               <span class="better-settings__collapsible-indicator" aria-hidden="true"></span>
             </summary>
-            <label class="better-settings__field">
-              <span class="better-settings__field-title">服务商类型</span>
-              <select class="better-settings__select better-settings__ai-provider">
-                ${renderAiProviderOptions()}
-              </select>
-            </label>
-            <label class="better-settings__field">
-              <span class="better-settings__field-title">Base URL</span>
-              <input class="better-settings__text-input better-settings__ai-base-url" name="better-xiaoheihe-ai-base-url" type="url" value="${escapeHtml(aiSettings.baseUrl)}" autocomplete="section-better-xiaoheihe-ai username" placeholder="https://api.openai.com/v1">
-            </label>
+            <div class="better-settings__field better-settings__connection-host">
+              <button class="better-settings__text-button better-settings__open-connection" type="button">在扩展选项中打开接入配置 ↗</button>
+            </div>
             <label class="better-settings__field">
               <span class="better-settings__field-title">
                 模型
@@ -46,18 +39,9 @@
                 <div class="better-settings__ai-model-menu" role="listbox" hidden></div>
               </div>
             </label>
-            <label class="better-settings__field">
-              <span class="better-settings__field-title">API Key</span>
-              <div class="better-settings__connection-input">
-                <div class="better-settings__secret-input">
-                  <input class="better-settings__text-input better-settings__ai-api-key" name="better-xiaoheihe-ai-api-key" type="password" value="${escapeHtml(aiSettings.apiKey)}" autocomplete="section-better-xiaoheihe-ai current-password" placeholder="sk-...">
-                  <button class="better-settings__secret-toggle" type="button" data-secret-input=".better-settings__ai-api-key" aria-label="显示 API Key" aria-pressed="false">显示</button>
-                </div>
-                <button class="better-settings__primary better-settings__connection-test better-settings__ai-test" type="button">测试连通</button>
-              </div>
-            </label>
             <div class="better-settings__config-actions">
-              <span class="better-settings__message" role="status">${isAiConfigured() ? "已配置" : "请填写 Base URL 和模型"}</span>
+              <span class="better-settings__message" role="status">${isAiConfigured() ? "已配置" : "请拉取或填写模型"}</span>
+              <button class="better-settings__primary better-settings__connection-test better-settings__ai-test" type="button">测试连通</button>
             </div>
           </details>
           <details class="better-settings__collapsible-section better-settings__ai-prompt-section" data-ai-prompt-section${uiState.aiPromptSettingsOpen ? " open" : ""}>

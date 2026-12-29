@@ -7,59 +7,27 @@
 
     let hiddenCount = 0;
 
-    // Iterate over all top-level comment containers
-    document.querySelectorAll('.link-comment__list .link-comment__comment-item').forEach(topLevelItem => {
-      // Reset display style for the top-level item and all its replies before re-evaluating
-      topLevelItem.style.display = '';
-      topLevelItem.querySelectorAll('.comment-children-item').forEach(reply => {
-        reply.style.display = '';
-      });
-
-      // Check the top-level comment itself
-      const topLevelUsernameEl = topLevelItem.querySelector('.info-box__username');
-      const topLevelContentEl = topLevelItem.querySelector('.comment-item__content');
-      const topLevelUsername = topLevelUsernameEl?.textContent?.trim() || '';
-      const topLevelContentText = topLevelContentEl?.textContent?.trim() || '';
-      const topLevelUserLevel = getLevelFromElement(topLevelItem);
-      
-      // A comment is considered "CY" if its content has the 'cy' class or the username contains 'cy'
-      const isTopLevelCy = topLevelContentEl?.classList.contains('cy') || topLevelUsername.toLowerCase().includes('cy');
-      const isTopLevelBlocked = isBlockedByKeyword({ text: topLevelContentText, user: { username: topLevelUsername } });
-      const isTopLevelBlockedByLevel = shouldHideByLevel(topLevelUserLevel, BLOCKED_KEYWORD_SCOPES.COMMENT);
-
-      if ((hideCyComments && isTopLevelCy) || isTopLevelBlocked || isTopLevelBlockedByLevel) {
-        topLevelItem.style.display = 'none';
-        hiddenCount++; // Count the hidden top-level comment
-      } else {
-        // If top-level is not hidden, check its replies individually
-        topLevelItem.querySelectorAll('.comment-children-item').forEach(replyItem => {
-          const replyUsernameEl = replyItem.querySelector('.children-item__comment-creator');
-          const replyContentEl = replyItem.querySelector('.children-item__comment-content');
-          const replyUsername = replyUsernameEl?.textContent?.trim() || '';
-          const replyContentText = replyContentEl?.textContent?.trim() || '';
-          const replyUserLevel = getLevelFromElement(replyItem);
-
-          const isReplyCy = replyContentEl?.classList.contains('cy') || replyUsername.toLowerCase().includes('cy');
-          const isReplyBlocked = isBlockedByKeyword({ text: replyContentText, user: { username: replyUsername } });
-          const isReplyBlockedByLevel = shouldHideByLevel(replyUserLevel, BLOCKED_KEYWORD_SCOPES.COMMENT);
-
-          if ((hideCyComments && isReplyCy) || isReplyBlocked || isReplyBlockedByLevel) {
-            replyItem.style.display = 'none';
-            hiddenCount++; // Count each hidden reply
-          }
-        });
-      }
-    });
-
-    return hiddenCount;
-  }
-
-  function getLinkPageCommentOriginalIndex(item) {
-    if (!item.dataset.betterOriginalIndex) {
-      const siblings = Array.from(item.parentElement?.querySelectorAll('.link-comment__comment-item') || []);
-      item.dataset.betterOriginalIndex = String(Math.max(0, siblings.indexOf(item)));
+    function applyFilter(item, authorSelector, contentSelector) {
+      const username = item.querySelector(authorSelector)?.textContent?.trim() || "";
+      const content = item.querySelector(contentSelector);
+      const text = content?.textContent?.trim() || "";
+      const isCy = content?.classList.contains("cy") || username.toLowerCase().includes("cy");
+      const blocked = isBlockedByKeyword({ text, user: { username } });
+      const hidden = (hideCyComments && isCy) || blocked ||
+        shouldHideByLevel(getLevelFromElement(item), BLOCKED_KEYWORD_SCOPES.COMMENT);
+      const display = hidden ? "none" : "";
+      if (item.style.display !== display) item.style.display = display;
+      if (hidden) hiddenCount++;
+      return hidden;
     }
-    return Number.parseInt(item.dataset.betterOriginalIndex, 10) || 0;
+
+    document.querySelectorAll(".link-comment__list .link-comment__comment-item").forEach((item) => {
+      if (applyFilter(item, ".info-box__username", ".comment-item__content")) return;
+      item.querySelectorAll(".comment-children-item").forEach((reply) => {
+        applyFilter(reply, ".children-item__comment-creator", ".children-item__comment-content");
+      });
+    });
+    return hiddenCount;
   }
 
   function normalizeLinkPageCommentTimestamp(value) {
@@ -143,21 +111,8 @@
       || /作者/.test(item.querySelector('.info-box__username')?.parentElement?.textContent || '');
   }
 
-  function compareLinkPageCommentItems(left, right, sortNow) {
-    if (commentPreviewSort === COMMENT_PREVIEW_SORTS.NEWEST) {
-      const timeDiff = getLinkPageCommentCreateTime(right, sortNow) - getLinkPageCommentCreateTime(left, sortNow);
-      return timeDiff || getLinkPageCommentOriginalIndex(left) - getLinkPageCommentOriginalIndex(right);
-    }
-    if (commentPreviewSort === COMMENT_PREVIEW_SORTS.AUTHOR) {
-      const ownerDiff = Number(isLinkPageOwnerComment(right)) - Number(isLinkPageOwnerComment(left));
-      return ownerDiff || getLinkPageCommentOriginalIndex(left) - getLinkPageCommentOriginalIndex(right);
-    }
-    return getLinkPageCommentOriginalIndex(left) - getLinkPageCommentOriginalIndex(right);
-  }
-
   function sortLinkPageComments() {
     const items = Array.from(document.querySelectorAll('.link-comment__list > .link-comment__comment-item'));
-    items.forEach(getLinkPageCommentOriginalIndex);
 
     if (commentPreviewSort === COMMENT_PREVIEW_SORTS.DEFAULT) {
       items.forEach((item) => {
@@ -168,8 +123,15 @@
       return;
     }
 
+    // 仅修改 CSS order，稳定排序在时间或作者相同时保留 DOM 顺序。
     const sortNow = Date.now();
-    [...items].sort((left, right) => compareLinkPageCommentItems(left, right, sortNow)).forEach((item, index) => {
+    const ranked = items.map((item) => ({
+      item,
+      rank: commentPreviewSort === COMMENT_PREVIEW_SORTS.NEWEST
+        ? getLinkPageCommentCreateTime(item, sortNow)
+        : Number(isLinkPageOwnerComment(item))
+    }));
+    ranked.sort((a, b) => b.rank - a.rank).forEach(({ item }, index) => {
       const nextOrder = String(index + 1);
       if (item.style.order !== nextOrder) {
         item.style.order = nextOrder;
@@ -196,7 +158,8 @@
 
     const countSpan = document.querySelector('.link-comment .better-comment-preview__filtered-count');
     if (countSpan) {
-      countSpan.textContent = hiddenCount > 0 ? `${hiddenCount}` : '';
+      const text = hiddenCount > 0 ? String(hiddenCount) : '';
+      if (countSpan.textContent !== text) countSpan.textContent = text;
       countSpan.title = `已屏蔽 ${hiddenCount} 条评论`;
     }
   }

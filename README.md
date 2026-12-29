@@ -2,6 +2,8 @@
 
 用于优化小黑盒网页社区浏览体验的浏览器扩展，主要增强信息流、评论预览、顶部导航、内容过滤和 AI 总结。
 
+[下载最新版本](https://github.com/k1m0206/better-XiaoHeiHe/releases/latest) · [查看更新日志](CHANGELOG.md)
+
 ## 主要功能
 
 ### 信息流与详情页
@@ -19,6 +21,7 @@
 
 ### 顶部导航
 
+- 全站隐藏导航栏的「下载 APP」和「下载 PC 版」，保留发布与用户菜单。
 - 提供全局搜索框，并读取 `website:bbs-search-history` 展示搜索历史。
 - 搜索框支持历史筛选、点击历史项搜索，以及保存新搜索关键词。
 - 提供回复消息和点赞消息入口，支持分页加载。
@@ -55,11 +58,12 @@
   - OpenAI Responses
   - Anthropic
   - Gemini
-- 支持通过服务商、Base URL 和 API Key 拉取模型列表，也可手动填写模型。
+- 在「设置 → AI 总结 → 接入配置」中填写服务商、Base URL 和 API Key，点击「保存配置」，然后在同一面板中拉取或填写模型并测试连通。内嵌表单无法加载时，可从扩展选项页配置。
+- 已有配置可直接沿用。密钥留空会保留原值，勾选清除后保存可删除密钥。更换服务地址时需要重新填写密钥或明确清除。
 
 ## 支持页面
 
-扩展会在以下路径及其子路径运行：
+扩展匹配 `https://xiaoheihe.cn/*` 和 `https://www.xiaoheihe.cn/*`。隐藏下载入口适用于全站，社区布局和评论预览适用于以下路径及其子路径。
 
 ```text
 https://www.xiaoheihe.cn/app/bbs
@@ -100,7 +104,9 @@ src/ai-bridge/
 src/shared/
 ```
 
-修改模块后重新生成入口：
+社区样式位于 `src/content/styles/`。构建按文件名的数字前缀顺序拼接 CSS 模板，并保留类名变量插值。`src/global.css` 由浏览器直接加载。构建需要 PowerShell 和支持现代 JS 语法的 Node.js，生成后会自动检查入口脚本语法。
+
+使用以下命令重新生成入口。
 
 ```powershell
 .\scripts\build-source-bundles.ps1
@@ -158,6 +164,9 @@ better-XiaoHeiHe/
     ai-bridge/            页面与扩展之间的 AI 设置桥接
     background/           后台请求和 AI 服务
     content/              页面布局、信息流、评论和顶部导航
+      styles/             按顺序拼接的社区样式模板
+    global.css            全站导航样式
+    options/              AI 服务商和密钥配置页面
     shared/               前后台共享常量与归一化逻辑
     ai-bridge.js           生成入口
     background.js          生成入口

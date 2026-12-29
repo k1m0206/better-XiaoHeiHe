@@ -1,0 +1,65 @@
+body {
+  margin: 0;
+  background: #f4f6f9;
+  color: #19232e;
+  font: 14px/1.6 system-ui, sans-serif;
+}
+main {
+  max-width: 470px;
+  margin: clamp(16px, 8vh, 90px) auto;
+  padding: clamp(20px, 5vw, 40px);
+  background: white;
+  border: 1px solid #e1e7ee;
+  border-radius: 18px;
+}
+header { display: flex; align-items: center; gap: 10px; font-weight: 650; }
+h1 { margin: 24px 0 6px; font-size: 24px; }
+p { margin: 0 0 20px; color: #546477; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+label { display: block; font-weight: 600; margin: 14px 0; }
+[hidden] { display: none; }
+input:not([type="checkbox"]), select, button {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  padding: 10px;
+  margin-top: 6px;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font: 400 14px system-ui, sans-serif;
+}
+button { background: #246ac0; color: white; border: 0; cursor: pointer; }
+button:hover { background: #18569f; }
+:focus-visible { outline: 2px solid #246ac0; outline-offset: 2px; }
+:disabled { opacity: .65; }
+output { display: block; margin-top: 12px; color: #08705d; }
+output.error { color: #b93138; }
+
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.actions label { font-weight: 400; cursor: pointer; margin: 0; }
+.actions input { margin: 0 5px 0 0; vertical-align: middle; accent-color: #2775d1; }
+.actions button { margin: 0 0 0 auto; width: auto; padding: 9px 18px; }
+output:empty { display: none; }
+
+body.embedded { background: white; font: 12px/18px system-ui, sans-serif; color: #3c4651; }
+.embedded main { max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; }
+.embedded :is(header, h1, p) { display: none; }
+.embedded label { margin: 0 0 12px; font-weight: 700; }
+.embedded .actions label { margin: 0; font-weight: 400; color: #52606d; }
+.embedded :is(input:not([type="checkbox"]), select) {
+  margin-top: 7px;
+  height: 36px;
+  border: 1px solid #dde2e7;
+  padding: 0 11px;
+  border-radius: 7px;
+  background: #fbfcfd;
+  color: #14191e;
+  font-size: 13px;
+}
+.embedded select { cursor: pointer; background: white; }
+.embedded :is(input, select):focus { outline: none; border-color: #2775d1; background: white; }
+.embedded input[type="checkbox"]:focus-visible { outline: 2px solid #2775d1; }
+.embedded button { background: #2775d1; height: 34px; padding: 0 14px; border-radius: 7px; font-size: 13px; font-weight: 600; }
+.embedded button:hover { background: #1f66b8; }
+.embedded output { margin-top: 7px; }

@@ -52,12 +52,6 @@
         return;
       }
 
-      const secretToggleButton = event.target.closest(".better-settings__secret-toggle");
-      if (secretToggleButton && panel.contains(secretToggleButton)) {
-        toggleSecretInputFromPanel(panel, secretToggleButton);
-        return;
-      }
-
       const removeButton = event.target.closest(".better-settings__remove");
       if (removeButton && panel.contains(removeButton)) {
         removeBlockedKeyword(removeButton.dataset.keyword, removeButton.dataset.scope);
@@ -67,7 +61,7 @@
       const settingsTab = event.target.closest(".better-settings__tab");
       if (settingsTab && panel.contains(settingsTab)) {
         setActiveSettingsTab(settingsTab.dataset.settingsTab);
-        panel.querySelector(".better-settings__input, .better-settings__ai-base-url")?.focus();
+        panel.querySelector(".better-settings__input, [data-connection-config] summary")?.focus();
         return;
       }
 
@@ -119,6 +113,11 @@
         return;
       }
 
+      if (event.target.closest(".better-settings__ai-test, .better-settings__ai-fetch-models")
+          && panel.querySelector(".is-connection-dirty")) {
+        panel.querySelector(".better-settings__connection-host")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const testButton = event.target.closest(".better-settings__ai-test");
       if (testButton && panel.contains(testButton)) {
         testAiSettingsFromPanel(panel, testButton);
@@ -158,6 +157,10 @@
       const connectionConfig = event.target.closest("[data-connection-config]");
       if (connectionConfig) {
         setConnectionConfigOpen(connectionConfig.open);
+        if (connectionConfig.open && !panel.hidden) {
+          window.dispatchEvent(new CustomEvent(AI_CONNECTION_MOUNT_EVENT));
+        }
+        repositionSettingsPanelIfOpen();
         return;
       }
       const aiPromptSection = event.target.closest("[data-ai-prompt-section]");
@@ -193,7 +196,7 @@
         }
       }
 
-      if (event.target.matches(".better-settings__ai-base-url, .better-settings__ai-model, .better-settings__ai-api-key, .better-settings__ai-summary-prompt")) {
+      if (event.target.matches(".better-settings__ai-model, .better-settings__ai-summary-prompt")) {
         if (event.target.matches(".better-settings__ai-summary-prompt")) {
           syncAutoHeightTextarea(event.target);
           const promptCount = panel.querySelector(".better-settings__ai-prompt-count");
@@ -225,16 +228,6 @@
         updateFeedLayoutSetting(isTotalWidth
           ? { totalWidth: event.target.value }
           : { postWidth: event.target.value });
-        return;
-      }
-
-      if (event.target.matches(".better-settings__ai-provider")) {
-        syncAiProviderDefaultBaseUrl(panel);
-        return;
-      }
-
-      if (event.target.matches(".better-settings__ai-base-url")) {
-        loadCachedAiModelOptions(panel);
         return;
       }
 
@@ -367,7 +360,7 @@
     button.setAttribute("aria-expanded", "true");
     renderSettingsPanel();
     positionSettingsPanel(panel, button);
-    panel.querySelector(activeSettingsTab === SETTINGS_TABS.AI ? ".better-settings__ai-base-url" : (activeSettingsTab === SETTINGS_TABS.GENERAL ? ".better-settings__layout-total-range" : ".better-settings__input"))?.focus();
+    panel.querySelector(activeSettingsTab === SETTINGS_TABS.AI ? "[data-connection-config] summary" : (activeSettingsTab === SETTINGS_TABS.GENERAL ? ".better-settings__layout-total-range" : ".better-settings__input"))?.focus();
     bindSettingsPanelOutsideClick();
     bindSettingsPanelResizeSync();
   }

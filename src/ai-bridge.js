@@ -11,6 +11,7 @@
   const COMMENT_PREVIEW_SORT_STORAGE_KEY = "better-xiaoheihe-comment-preview-sort";
   const VIDEO_POSTS_BLOCKED_STORAGE_KEY = "better-xiaoheihe-video-posts-blocked";
   const AI_SETTINGS_STORAGE_KEY = "better-xiaoheihe-ai-settings";
+  const AI_PREFERENCES_STORAGE_KEY = "better-xiaoheihe-ai-preferences";
   const AI_MODEL_CACHE_STORAGE_KEY = "better-xiaoheihe-ai-model-cache";
   const UI_STATE_STORAGE_KEY = "better-xiaoheihe-ui-state";
   const COMMENT_EMOJI_USAGE_STORAGE_KEY = "better-xiaoheihe-comment-emoji-usage";
@@ -36,11 +37,16 @@
     BROWSE_HISTORY_STORAGE_KEY
   ];
 
+  const LOCAL_SETTINGS_READY_EVENT = "better-xiaoheihe-local-settings-ready";
   const LOCAL_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-local-settings-request";
   const LOCAL_SETTINGS_RESPONSE_EVENT = "better-xiaoheihe-local-settings-response";
   const LOCAL_SETTINGS_SAVE_EVENT = "better-xiaoheihe-local-settings-save";
   const LOCAL_SETTINGS_CHANGED_EVENT = "better-xiaoheihe-local-settings-changed";
   const OPEN_PAGE_SETTINGS_EVENT = "better-xiaoheihe-open-page-settings";
+  const AI_CONNECTION_MOUNT_EVENT = "better-xiaoheihe-connection-mount";
+  const AI_CONNECTION_RESIZE_EVENT = "better-xiaoheihe-connection-resize";
+  const AI_CONNECTION_INIT = "better-xiaoheihe-connection-init";
+  const AI_CONNECTION_FRAME_STATE = "better-xiaoheihe-connection-frame-state";
   const AI_SETTINGS_EVENT = "better-xiaoheihe-ai-settings";
   const AI_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-ai-settings-request";
   const AI_SETTINGS_SAVE_EVENT = "better-xiaoheihe-ai-settings-save";
@@ -86,10 +92,24 @@
       baseUrl: normalizeBaseUrl(settings?.baseUrl, provider),
       model: String(settings?.model || "").trim(),
       apiKey: String(settings?.apiKey || ""),
+      hasApiKey: Boolean(settings?.apiKey || settings?.hasApiKey),
+      connectionRevision: Number(settings?.connectionRevision) || 0,
       allowEmoji: settings?.allowEmoji !== false,
       autoPopup: settings?.autoPopup !== false,
       summaryPrompt: String(settings?.summaryPrompt || "").trim() || DEFAULT_SUMMARY_PROMPT
     };
+  }
+
+  // 网页仅可写入这五项偏好。接入地址、服务商与密钥由扩展选项页共同维护。
+  function aiPreferences(settings) {
+    const { enabled, model, allowEmoji, autoPopup, summaryPrompt } = normalizeAiSettings(settings);
+    return { enabled, model, allowEmoji, autoPopup, summaryPrompt };
+  }
+
+  function mergeStoredAiSettings(values) {
+    const connection = values?.[AI_SETTINGS_STORAGE_KEY];
+    const preferences = values?.[AI_PREFERENCES_STORAGE_KEY];
+    return normalizeAiSettings(preferences ? { ...connection, ...aiPreferences(preferences) } : connection);
   }
 
   function normalizeIdList(value) {
@@ -242,26 +262,25 @@ let currentSettings = normalizeAiSettings();
   }
 
 
-  function dispatchSettings(settings) {
-    currentSettings = normalizeAiSettings(settings);
-    window.dispatchEvent(new CustomEvent(AI_SETTINGS_EVENT, {
-      detail: stringifyEventDetail({
-        enabled: currentSettings.enabled,
-        provider: currentSettings.provider,
-        endpointMode: currentSettings.endpointMode,
-        baseUrl: currentSettings.baseUrl,
-        model: currentSettings.model,
-        apiKey: currentSettings.apiKey,
-        allowEmoji: currentSettings.allowEmoji,
-        autoPopup: currentSettings.autoPopup,
-        summaryPrompt: currentSettings.summaryPrompt
-      })
-    }));
-  }
-
   function readSettings() {
-    readStorageLocalSafely(AI_SETTINGS_STORAGE_KEY, (result) => {
-      dispatchSettings(result?.[AI_SETTINGS_STORAGE_KEY]);
+    readStorageLocalSafely([AI_SETTINGS_STORAGE_KEY, AI_PREFERENCES_STORAGE_KEY], (result) => {
+      const settings = mergeStoredAiSettings(result);
+      let origin = "";
+      try {
+        origin = new URL(settings.baseUrl).origin;
+      } catch {
+        // 旧版保存的无效地址由用户在扩展选项页修正。
+      }
+      currentSettings = {
+        ...aiPreferences(settings),
+        provider: settings.provider,
+        baseUrl: origin,
+        hasApiKey: settings.hasApiKey,
+        connectionRevision: settings.connectionRevision
+      };
+      window.dispatchEvent(new CustomEvent(AI_SETTINGS_EVENT, {
+        detail: stringifyEventDetail(currentSettings)
+      }));
     });
   }
 
@@ -316,23 +335,31 @@ let currentSettings = normalizeAiSettings();
 
   function requestModelList(detail) {
     const id = detail?.id || "";
-    const settings = normalizeAiSettings(detail?.settings || currentSettings);
-    if (!id || !settings.baseUrl) {
+    if (!id || !currentSettings.baseUrl) {
       sendModelListResponse(id, { ok: false, error: "请先填写 Base URL" });
       return;
     }
 
     sendRuntimeMessageSafely({
-      type: detail?.cacheOnly ? "better-xiaoheihe-ai-get-model-cache" : "better-xiaoheihe-ai-list-models",
-      detail: {
-        settings
-      }
+      type: detail?.cacheOnly ? "better-xiaoheihe-ai-get-model-cache" : "better-xiaoheihe-ai-list-models"
     }, "模型列表拉取失败", (response) => {
       sendModelListResponse(id, response || {
         ok: false,
         error: "模型列表拉取失败"
       });
     });
+  }
+
+  const IDENTITY_COOKIE_NAMES = ["heybox_id", "user_heybox_id"];
+  function getSanitizedCookieHeader() {
+    return document.cookie
+      .split(";")
+      .map((item) => item.trim())
+      .filter((item) => {
+        const name = item.split("=")[0]?.trim();
+        return name && !IDENTITY_COOKIE_NAMES.includes(name);
+      })
+      .join("; ");
   }
 
   function requestSanitizedCookieRuleChange(detail = {}) {
@@ -344,7 +371,7 @@ let currentSettings = normalizeAiSettings();
         : "better-xiaoheihe-activate-sanitized-comment-cookie",
       detail: {
         id,
-        cookieHeader: String(detail?.cookieHeader || "")
+        cookieHeader: action === "activate" ? getSanitizedCookieHeader() : ""
       }
     }, "请求头规则处理失败", (response) => {
       sendSanitizedCookieRuleResponse(id, response || {
@@ -411,12 +438,62 @@ let currentSettings = normalizeAiSettings();
 
   window.addEventListener(AI_SETTINGS_REQUEST_EVENT, readSettings);
   window.addEventListener(AI_SETTINGS_SAVE_EVENT, (event) => {
-    const nextSettings = normalizeAiSettings(parseEventDetail(event.detail));
-    dispatchSettings(nextSettings);
-    writeStorageLocalSafely({
-      [AI_SETTINGS_STORAGE_KEY]: nextSettings
-    });
+    const preferences = aiPreferences(parseEventDetail(event.detail));
+    currentSettings = { ...currentSettings, ...preferences };
+    writeStorageLocalSafely({ [AI_PREFERENCES_STORAGE_KEY]: preferences });
   });
+  // 由隔离环境决定扩展 URL，网页无法通过消息指定 iframe 地址或传入配置。
+  const connectionHostSelector = ".better-xiaoheihe-settings-panel:not([hidden]) [data-connection-config][open] .better-settings__connection-host";
+  const connectionUrl = chrome.runtime.getURL("src/options/index.html");
+  const connectionOrigin = new URL(connectionUrl).origin;
+  const connectionFrames = new WeakSet();
+  window.addEventListener(AI_CONNECTION_MOUNT_EVENT, () => {
+    const host = document.querySelector(connectionHostSelector);
+    if (!host || host.querySelector("iframe") || !isExtensionContextAvailable()) return;
+    const fallback = host.querySelector(".better-settings__open-connection");
+    if (!fallback) return;
+    const frame = document.createElement("iframe");
+    frame.title = "AI 服务商与密钥配置";
+    frame.referrerPolicy = "no-referrer";
+    frame.addEventListener("load", () => {
+      frame.contentWindow?.postMessage(AI_CONNECTION_INIT, connectionOrigin);
+    });
+    frame.src = connectionUrl;
+    connectionFrames.add(frame);
+    fallback.hidden = true;
+    host.appendChild(frame);
+    window.setTimeout(() => {
+      if (!frame.isConnected || frame.dataset.ready) return;
+      frame.remove();
+      fallback.hidden = false;
+    }, 5000);
+  });
+
+  window.addEventListener("message", (event) => {
+    if (event.origin !== connectionOrigin || event.data?.type !== AI_CONNECTION_FRAME_STATE) return;
+    const frame = document.querySelector(".better-settings__connection-host iframe");
+    if (!frame || !connectionFrames.has(frame) || event.source !== frame.contentWindow) return;
+    const { height, dirty } = event.data;
+    if (!Number.isFinite(height) || typeof dirty !== "boolean") return;
+    frame.dataset.ready = "true";
+    frame.style.height = `${Math.min(600, Math.max(120, Math.ceil(height)))}px`;
+    const section = frame.closest("[data-connection-config]");
+    if (!section) return;
+    section.classList.toggle("is-connection-dirty", dirty);
+    for (const button of section.querySelectorAll(".better-settings__ai-fetch-models, .better-settings__ai-test")) {
+      button.setAttribute("aria-disabled", String(dirty));
+    }
+    window.dispatchEvent(new CustomEvent(AI_CONNECTION_RESIZE_EVENT));
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!event.isTrusted || !event.target?.closest?.(".better-settings__open-connection")) return;
+    sendRuntimeMessageSafely({ type: "better-xiaoheihe-open-connection" }, "打开接入配置失败", (result) => {
+      if (result?.ok) return;
+      const status = document.querySelector(".better-settings__message");
+      if (status) status.textContent = "请从浏览器扩展管理页打开扩展选项";
+    });
+  }, true);
   window.addEventListener(AI_CHAT_REQUEST_EVENT, (event) => requestChat(parseEventDetail(event.detail)));
   window.addEventListener(AI_MODEL_LIST_REQUEST_EVENT, (event) => requestModelList(parseEventDetail(event.detail)));
   window.addEventListener(SANITIZED_COOKIE_RULE_REQUEST_EVENT, (event) => requestSanitizedCookieRuleChange(parseEventDetail(event.detail)));
@@ -437,8 +514,8 @@ let currentSettings = normalizeAiSettings();
 
       chrome.storage.onChanged.addListener((changes, areaName) => {
         try {
-          if (areaName === "local" && changes[AI_SETTINGS_STORAGE_KEY]) {
-            dispatchSettings(changes[AI_SETTINGS_STORAGE_KEY].newValue);
+          if (areaName === "local" && (changes[AI_SETTINGS_STORAGE_KEY] || changes[AI_PREFERENCES_STORAGE_KEY])) {
+            readSettings();
           }
 
           if (areaName !== "local") {
@@ -476,5 +553,6 @@ let currentSettings = normalizeAiSettings();
   }
 
   readSettings();
+  window.dispatchEvent(new CustomEvent(LOCAL_SETTINGS_READY_EVENT));
   // END src\ai-bridge\bridge.js
 })();

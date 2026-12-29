@@ -11,6 +11,7 @@
   const COMMENT_PREVIEW_SORT_STORAGE_KEY = "better-xiaoheihe-comment-preview-sort";
   const VIDEO_POSTS_BLOCKED_STORAGE_KEY = "better-xiaoheihe-video-posts-blocked";
   const AI_SETTINGS_STORAGE_KEY = "better-xiaoheihe-ai-settings";
+  const AI_PREFERENCES_STORAGE_KEY = "better-xiaoheihe-ai-preferences";
   const AI_MODEL_CACHE_STORAGE_KEY = "better-xiaoheihe-ai-model-cache";
   const UI_STATE_STORAGE_KEY = "better-xiaoheihe-ui-state";
   const COMMENT_EMOJI_USAGE_STORAGE_KEY = "better-xiaoheihe-comment-emoji-usage";
@@ -36,11 +37,16 @@
     BROWSE_HISTORY_STORAGE_KEY
   ];
 
+  const LOCAL_SETTINGS_READY_EVENT = "better-xiaoheihe-local-settings-ready";
   const LOCAL_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-local-settings-request";
   const LOCAL_SETTINGS_RESPONSE_EVENT = "better-xiaoheihe-local-settings-response";
   const LOCAL_SETTINGS_SAVE_EVENT = "better-xiaoheihe-local-settings-save";
   const LOCAL_SETTINGS_CHANGED_EVENT = "better-xiaoheihe-local-settings-changed";
   const OPEN_PAGE_SETTINGS_EVENT = "better-xiaoheihe-open-page-settings";
+  const AI_CONNECTION_MOUNT_EVENT = "better-xiaoheihe-connection-mount";
+  const AI_CONNECTION_RESIZE_EVENT = "better-xiaoheihe-connection-resize";
+  const AI_CONNECTION_INIT = "better-xiaoheihe-connection-init";
+  const AI_CONNECTION_FRAME_STATE = "better-xiaoheihe-connection-frame-state";
   const AI_SETTINGS_EVENT = "better-xiaoheihe-ai-settings";
   const AI_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-ai-settings-request";
   const AI_SETTINGS_SAVE_EVENT = "better-xiaoheihe-ai-settings-save";
@@ -86,10 +92,24 @@
       baseUrl: normalizeBaseUrl(settings?.baseUrl, provider),
       model: String(settings?.model || "").trim(),
       apiKey: String(settings?.apiKey || ""),
+      hasApiKey: Boolean(settings?.apiKey || settings?.hasApiKey),
+      connectionRevision: Number(settings?.connectionRevision) || 0,
       allowEmoji: settings?.allowEmoji !== false,
       autoPopup: settings?.autoPopup !== false,
       summaryPrompt: String(settings?.summaryPrompt || "").trim() || DEFAULT_SUMMARY_PROMPT
     };
+  }
+
+  // 网页仅可写入这五项偏好。接入地址、服务商与密钥由扩展选项页共同维护。
+  function aiPreferences(settings) {
+    const { enabled, model, allowEmoji, autoPopup, summaryPrompt } = normalizeAiSettings(settings);
+    return { enabled, model, allowEmoji, autoPopup, summaryPrompt };
+  }
+
+  function mergeStoredAiSettings(values) {
+    const connection = values?.[AI_SETTINGS_STORAGE_KEY];
+    const preferences = values?.[AI_PREFERENCES_STORAGE_KEY];
+    return normalizeAiSettings(preferences ? { ...connection, ...aiPreferences(preferences) } : connection);
   }
 
   function normalizeIdList(value) {
@@ -329,7 +349,6 @@
   const POST_COMMENT_TARGET_ID = "__post__";
   const COMMENT_IDENTITY_RETRY_DELAY = 1000;
   const SUMMARY_COMMENT_LIMIT = 10;
-  const IDENTITY_COOKIE_NAMES = ["heybox_id", "user_heybox_id"];
   const CAPTURED_API_PARAM_KEYS = [
     "os_type",
     "app",
@@ -345,10 +364,37 @@
     "device_id"
   ];
 
-  const commentCache = new Map();
+  // 优先淘汰较早写入的离屏数据。仍挂载的帖子、未完成的请求和对话不参与淘汰。
+  class BoundedCache extends Map {
+    constructor(limit, keep = () => false) {
+      super();
+      this.limit = limit;
+      this.keep = keep;
+    }
+
+    set(key, value) {
+      this.delete(key);
+      super.set(key, value);
+      this.trim();
+      return this;
+    }
+
+    trim() {
+      if (this.size <= this.limit) return;
+      for (const [key, value] of this) {
+        if (!this.keep(key, value)) this.delete(key);
+        if (this.size <= this.limit) break;
+      }
+    }
+  }
+
+  const commentCache = new BoundedCache(200, (id, state) =>
+    feedItemsById.has(id) || state.loadingMore || state.activeReplyTarget ||
+    state.commentGroups?.some((group) => group.repliesLoading) || id === getCurrentLinkId());
   const emojiCache = new Map();
-  const userLevelCache = new Map();
-  const aiSummaryCache = new Map();
+  const userLevelCache = new BoundedCache(2000);
+  const aiSummaryCache = new BoundedCache(100, (id, entry) =>
+    aiSummaryChatSending.has(id) || entry.chatMessages?.length || feedItemsById.has(id) || id === getCurrentLinkId());
   const aiSummaryChatSending = new Set();
   const blockedKeywordHitKeys = new Set();
   const linkPageCommentTimeCache = new WeakMap();
@@ -377,7 +423,6 @@
   let leftMenuOriginalPosition = null;
   let emojiPromise = null;
   let scheduled = false;
-  let handlingPage = false;
   let lastHandledLinkPagePath = "";
   let savedScrollY = null;
   let linkPageFilterRefreshTimer = null;
@@ -1009,6 +1054,7 @@
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         window.removeEventListener(LOCAL_SETTINGS_RESPONSE_EVENT, handleResponse);
+        window.removeEventListener(LOCAL_SETTINGS_READY_EVENT, request);
         resolve({
           ok: false,
           values: {},
@@ -1024,16 +1070,18 @@
 
         window.clearTimeout(timer);
         window.removeEventListener(LOCAL_SETTINGS_RESPONSE_EVENT, handleResponse);
+        window.removeEventListener(LOCAL_SETTINGS_READY_EVENT, request);
         resolve(detail);
       }
 
+      function request() {
+        window.dispatchEvent(new CustomEvent(LOCAL_SETTINGS_REQUEST_EVENT, {
+          detail: stringifyEventDetail({ id, keys: LOCAL_SETTINGS_STORAGE_KEYS })
+        }));
+      }
       window.addEventListener(LOCAL_SETTINGS_RESPONSE_EVENT, handleResponse);
-      window.dispatchEvent(new CustomEvent(LOCAL_SETTINGS_REQUEST_EVENT, {
-        detail: stringifyEventDetail({
-          id,
-          keys: LOCAL_SETTINGS_STORAGE_KEYS
-        })
-      }));
+      window.addEventListener(LOCAL_SETTINGS_READY_EVENT, request, { once: true });
+      request();
     });
   }
 
@@ -1142,17 +1190,8 @@
   }
 
   // END src\content\state.js
-  // BEGIN src\content\layout-style.js
-// 页面布局样式注入。
-// 本文件由上一级模块继续等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
-  function injectLayoutStyle() {
-    if (document.getElementById(STYLE_ID)) {
-      return;
-    }
-
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = `
+  function getLayoutStyles() { return `
+      /* 01-layout.css */
       .${HOME_LAYOUT_CLASS} body,
       .${HOME_LAYOUT_CLASS} #app,
       .${HOME_LAYOUT_CLASS} .app,
@@ -1436,7 +1475,7 @@
       .${HOME_LAYOUT_CLASS} .${TOP_MENU_TOGGLE_CLASS}:hover {
         background: #eceff2;
       }
-
+      /* 02-header.css */
       .${FAVORITE_ENTRY_CLASS} {
         box-sizing: border-box;
         display: inline-flex;
@@ -1742,7 +1781,7 @@
         stroke-linejoin: round;
         stroke-width: 2;
       }
-
+      /* 03-popovers.css */
       .${MESSAGE_POPOVER_CLASS} {
         box-sizing: border-box;
         position: fixed;
@@ -2669,7 +2708,7 @@
         line-height: 18px;
         text-align: center;
       }
-
+      /* 04-settings.css */
       .${SETTINGS_ENTRY_CLASS} {
         box-sizing: border-box;
         display: inline-flex;
@@ -2961,7 +3000,8 @@
       }
 
       .${SETTINGS_PANEL_CLASS} .better-settings__config-actions {
-        display: block;
+        display: flex;
+        justify-content: space-between;
         align-items: center;
         gap: 8px;
         margin-top: 4px;
@@ -3801,43 +3841,31 @@
         max-width: 100%;
       }
 
-      .${SETTINGS_PANEL_CLASS} .better-settings__secret-input {
-        position: relative;
-      }
-
-      .${SETTINGS_PANEL_CLASS} .better-settings__connection-input {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 8px;
-        align-items: center;
-      }
-
-      .${SETTINGS_PANEL_CLASS} .better-settings__secret-input .better-settings__text-input {
-        padding-right: 58px;
-      }
-
-      .${SETTINGS_PANEL_CLASS} .better-settings__secret-toggle {
-        position: absolute;
-        top: 4px;
-        right: 4px;
-        height: 28px;
-        padding: 0 9px;
+      .${SETTINGS_PANEL_CLASS} .better-settings__connection-host iframe {
+        display: block;
+        width: 100%;
+        height: 260px;
         border: 0;
-        border-radius: 6px;
-        background: #edf5ff;
-        color: #1f66b8;
-        cursor: pointer;
+        background: #fff;
+      }
+
+      .${SETTINGS_PANEL_CLASS} .better-settings__connection-host .better-settings__open-connection[hidden] {
+        display: none;
+      }
+
+      .${SETTINGS_PANEL_CLASS} .is-connection-dirty .better-settings__message {
+        display: none;
+      }
+
+      .${SETTINGS_PANEL_CLASS} .is-connection-dirty .better-settings__config-actions::before {
+        content: "请先保存上方接入配置";
+        color: #975100;
         font-size: 12px;
-        font-weight: 600;
       }
 
-      .${SETTINGS_PANEL_CLASS} .better-settings__secret-toggle:hover {
-        background: #dcecff;
-      }
-
-      .${SETTINGS_PANEL_CLASS} .better-settings__secret-toggle[aria-pressed="true"] {
-        background: #e7f5ee;
-        color: #0b806f;
+      .${SETTINGS_PANEL_CLASS} [data-connection-config].is-connection-dirty :is(.better-settings__ai-fetch-models, .better-settings__ai-test) {
+        opacity: .5;
+        cursor: not-allowed;
       }
 
       .${SETTINGS_PANEL_CLASS} .better-settings__rule-toggle {
@@ -4006,7 +4034,7 @@
       .${SETTINGS_PANEL_CLASS} .better-settings__ai-model-menu {
         position: absolute;
         z-index: 2;
-        top: 41px;
+        bottom: 41px;
         left: 0;
         right: 0;
         max-height: 168px;
@@ -4232,7 +4260,7 @@
         color: #a8afb7;
         line-height: 18px;
       }
-
+      /* 05-sidebar.css */
       .${HOME_LAYOUT_CLASS} .${TOP_MENU_PANEL_CLASS} {
         box-sizing: border-box;
         display: none;
@@ -4633,7 +4661,7 @@
         outline: 2px solid rgba(89, 99, 110, 0.25);
         outline-offset: 2px;
       }
-
+      /* 06-feed.css */
       .${HOME_LAYOUT_CLASS} .${ROW_CLASS} {
         --better-row-min-height: 0px;
         box-sizing: border-box;
@@ -5023,7 +5051,7 @@
           transform: rotate(360deg);
         }
       }
-
+      /* 07-comments.css */
       .${HOME_LAYOUT_CLASS} .${ROW_CLASS} .better-link-publish-time {
         flex: 0 0 auto;
         margin-right: 8px;
@@ -5951,7 +5979,7 @@
       .${HOME_LAYOUT_CLASS} .${PREVIEW_CLASS} .better-comment-preview__reload:hover {
         text-decoration: underline;
       }
-
+      /* 08-image-viewer.css */
       .${IMAGE_VIEWER_CLASS} {
         position: fixed;
         inset: 0;
@@ -6152,7 +6180,7 @@
           animation: none;
         }
       }
-
+      /* 09-ai-summary.css */
       .${AI_SUMMARY_MODAL_CLASS} {
         position: fixed;
         inset: 0;
@@ -6497,7 +6525,7 @@
         cursor: default;
         opacity: 0.65;
       }
-
+      /* 10-link-page.css */
       .${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .hb-page__app .hb-website__container,
       .${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .hb-page__app .hb-layout__main,
       .${HOME_LAYOUT_CLASS}.${LINK_DETAIL_LAYOUT_CLASS} .hb-page__app .hb-layout-main__container,
@@ -7235,7 +7263,7 @@
           border-left: 0;
         }
       }
-
+      /* 11-history.css */
       /* ---------------- 顶部“浏览历史”入口 ---------------- */
       .${BROWSE_HISTORY_ENTRY_CLASS} {
         box-sizing: border-box;
@@ -7527,7 +7555,7 @@
         outline: 2px solid rgba(39, 117, 209, 0.72);
         outline-offset: 2px;
       }
-
+      /* 12-favorites.css */
       /* ---------------- 收藏夹浏览器 ---------------- */
       .better-favorite-browser__summary-row {
         display: flex;
@@ -8139,7 +8167,7 @@
       .better-favorite-browser__dialog-site[hidden] {
         display: none;
       }
-
+      /* 13-toolbar.css */
       /* 轻提示：复制链接等结果的统一反馈 */
       .${HEADER_TOAST_CLASS} {
         position: fixed;
@@ -8325,7 +8353,18 @@
           padding: 10px;
         }
       }
-    `;
+  `; }
+  // BEGIN src\content\layout-style.js
+// 页面布局样式注入。
+// 本文件由上一级模块继续等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
+  function injectLayoutStyle() {
+    if (document.getElementById(STYLE_ID)) {
+      return;
+    }
+
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = getLayoutStyles();
     document.documentElement.appendChild(style);
   }
 
@@ -8669,18 +8708,7 @@
       ?.slice(name.length + 1) || "";
   }
 
-  function getSanitizedCookieHeader() {
-    return document.cookie
-      .split(";")
-      .map((item) => item.trim())
-      .filter((item) => {
-        const name = item.split("=")[0]?.trim();
-        return name && !IDENTITY_COOKIE_NAMES.includes(name);
-      })
-      .join("; ");
-  }
-
-  function requestSanitizedCookieRuleChange(action, id, cookieHeader = "", timeout = 5000) {
+  function requestSanitizedCookieRuleChange(action, id, timeout = 5000) {
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         window.removeEventListener(SANITIZED_COOKIE_RULE_RESPONSE_EVENT, handleResponse);
@@ -8702,8 +8730,7 @@
       window.dispatchEvent(new CustomEvent(SANITIZED_COOKIE_RULE_REQUEST_EVENT, {
         detail: stringifyEventDetail({
           id,
-          action,
-          cookieHeader
+          action
         })
       }));
     });
@@ -8711,10 +8738,10 @@
 
   function runWithSanitizedCommentCookie(task) {
     const id = `better-comment-cookie-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const cookieHeader = getSanitizedCookieHeader();
-    return requestSanitizedCookieRuleChange("activate", id, cookieHeader)
+    return requestSanitizedCookieRuleChange("activate", id)
       .then((result) => {
         if (!result.ok) {
+          void requestSanitizedCookieRuleChange("release", id);
           throw new Error(result.error || "请求头规则处理失败");
         }
 
@@ -9777,6 +9804,7 @@
     }
 
     emojiPromise = fetch(buildEmojiApiUrl(), {
+      signal: AbortSignal.timeout(8000),
       credentials: "include",
       headers: {
         accept: "*/*"
@@ -10596,8 +10624,8 @@
     `;
   }
 
-  function syncCyToggleControls() {
-    document.querySelectorAll(".better-comment-preview__cy-toggle").forEach((toggle) => {
+  function syncCyToggleControls(root = document) {
+    root.querySelectorAll(".better-comment-preview__cy-toggle").forEach((toggle) => {
       toggle.setAttribute("aria-pressed", hideCyComments ? "true" : "false");
       toggle.setAttribute("title", hideCyComments ? "显示插眼评论" : "屏蔽插眼评论");
     });
@@ -10710,7 +10738,7 @@
       ${renderPostCommentForm(state)}
     `;
     preview.querySelectorAll(".better-comment-preview__text, .better-comment-preview__reply-text").forEach(updateExpandButton);
-    syncCyToggleControls();
+    syncCyToggleControls(preview);
     bindPreviewActions(preview);
     bindPreviewListScroll(preview);
     scheduleRowHeightSync(preview.closest(`.${ROW_CLASS}`));
@@ -10720,36 +10748,55 @@
   // BEGIN src\content\comment-cache.js
 // 评论页数据读取和帖子详情缓存。
 // 本文件由上一级模块继续等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
-  function fetchCommentPageData(linkId, page, options = {}) {
-    return Promise.all([
-      loadEmojis(),
-      (options.identityOnly ? fetchCommentApiJsonWithIdentity : fetchCommentApiJson)(
-        (requestOptions) => buildCommentApiUrl(linkId, page, requestOptions)
-      )
-    ]).then(([, data]) => {
-      if (data?.status === "ok") {
-        cacheLinkDetailFromApiData(linkId, data);
-      }
-      return data;
-    });
+  const pendingCommentRequests = new Map();
+  const queuedCommentRequests = [];
+  const COMMENT_REQUEST_LIMIT = 4;
+  let runningCommentRequests = 0;
+
+  async function runCommentRequest(key, request) {
+    if (runningCommentRequests >= COMMENT_REQUEST_LIMIT) {
+      await new Promise((resume) => queuedCommentRequests.push(resume));
+    } else {
+      runningCommentRequests++;
+    }
+    try {
+      return await request();
+    } finally {
+      pendingCommentRequests.delete(key);
+      const resume = queuedCommentRequests.shift();
+      if (resume) resume();
+      else runningCommentRequests--;
+    }
   }
 
-  function getPlainTextFromHtml(html) {
+  function fetchCommentPageData(linkId, page, options = {}) {
+    const key = `${linkId}:${page}:${Boolean(options.identityOnly)}`;
+    if (!pendingCommentRequests.has(key)) {
+      const request = runCommentRequest(key, async () => {
+        const fetchPage = options.identityOnly ? fetchCommentApiJsonWithIdentity : fetchCommentApiJson;
+        const [, data] = await Promise.all([
+          loadEmojis(),
+          fetchPage((requestOptions) => buildCommentApiUrl(linkId, page, requestOptions))
+        ]);
+        if (data?.status === "ok") cacheLinkDetailFromApiData(linkId, data);
+        return data;
+      });
+      pendingCommentRequests.set(key, request);
+    }
+    return pendingCommentRequests.get(key);
+  }
+
+  function parseLinkHtml(html) {
     const template = document.createElement("template");
     template.innerHTML = String(html || "");
     const blockTexts = Array.from(template.content.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, blockquote"))
       .map((node) => node.textContent?.replace(/\s+/g, " ").trim())
       .filter(Boolean);
     const text = blockTexts.length ? blockTexts.join("\n") : template.content.textContent;
-    return String(text || "").replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-  }
-
-  function getImageUrlsFromHtml(html) {
-    const template = document.createElement("template");
-    template.innerHTML = String(html || "");
-    return Array.from(template.content.querySelectorAll("img"))
+    const imageUrls = Array.from(template.content.querySelectorAll("img"))
       .map((image) => image.getAttribute("data-original") || image.getAttribute("src") || "")
       .filter(Boolean);
+    return { content: String(text || "").replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim(), imageUrls };
   }
 
   function uniqueStrings(values) {
@@ -10773,8 +10820,9 @@
           }
 
           if (part.type === "html" && part.text) {
-            textParts.push(getPlainTextFromHtml(part.text));
-            imageUrls.push(...getImageUrlsFromHtml(part.text));
+            const html = parseLinkHtml(part.text);
+            textParts.push(html.content);
+            imageUrls.push(...html.imageUrls);
           } else if (part.type === "text" && part.text) {
             textParts.push(String(part.text).trim());
           } else if (part.type === "img" && part.url) {
@@ -10789,9 +10837,8 @@
       // Fall back to treating the field as plain HTML/text.
     }
 
-    result.content = getPlainTextFromHtml(rawText) || String(rawText).trim();
-    result.imageUrls = getImageUrlsFromHtml(rawText);
-    return result;
+    const html = parseLinkHtml(rawText);
+    return { content: html.content || String(rawText).trim(), imageUrls: html.imageUrls };
   }
 
   function getLinkDetailFromApiLink(link) {
@@ -10859,7 +10906,8 @@
     }
 
     const state = commentCache.get(linkId) || { commentGroups: [] };
-    if (options.onlyIfEmpty && state.commentGroups?.length) {
+    // 同一响应可能同时被预览和 AI 总结消费，不能再次追加分页。
+    if ((options.onlyIfEmpty && state.commentGroups?.length) || (page > 1 && state.page >= page)) {
       return state;
     }
 
@@ -10871,7 +10919,7 @@
     state.commentGroups = page === 1 ? pageGroups : (state.commentGroups || []).concat(pageGroups);
     state.commentCount = data.result?.link?.comment_num || data.result?.total_floor_num || state.commentCount;
     state.linkCreateAt = getLinkCreateTime(data.result?.link) || state.linkCreateAt;
-    state.page = Math.max(Number(state.page) || 0, page);
+    state.page = page;
     state.failed = false;
     state.loadMoreFailed = false;
     state.loadingMore = false;
@@ -10881,390 +10929,11 @@
   }
 
   function delay(ms) {
-  // END src\content\comment-cache.js
-  // BEGIN src\content\feed.js
-// 评论预览、回复表单、图片处理和信息流增强。
-// 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
-
-  function requestCommentApiJson(buildUrl, includeIdentity) {
-    return fetch(buildUrl({ includeHeyboxId: includeIdentity }), {
-      credentials: "include",
-      headers: {
-        accept: "*/*"
-      }
-    }).then((response) => response.json());
-  }
-
-  function fetchCommentApiJson(buildUrl) {
-    return runWithSanitizedCommentCookie(() => requestCommentApiJson(buildUrl, false))
-      .then((data) => (data?.status === "ok" ? data : requestCommentApiJson(buildUrl, true)))
-      .catch(() => requestCommentApiJson(buildUrl, true));
-  }
-
-  function fetchCommentApiJsonWithIdentity(buildUrl) {
-    return requestCommentApiJson(buildUrl, true);
-  }
-
-  function retryFirstCommentPageWithIdentity(linkId) {
-    return delay(COMMENT_IDENTITY_RETRY_DELAY)
-      .then(() => fetchCommentPageData(linkId, 1, { identityOnly: true }));
-  }
-
-  function markFirstCommentPageFailed(linkId) {
-    const state = commentCache.get(linkId) || { commentGroups: [] };
-    state.failed = true;
-    state.loadingMore = false;
-    state.loadMoreFailed = false;
-    state.hasMore = false;
-    commentCache.set(linkId, state);
-    renderLinkedPreviews(linkId);
-  }
-
-  function retryFailedFirstCommentPage(linkId) {
-    return retryFirstCommentPageWithIdentity(linkId).then((retryData) => {
-      const retryState = commentCache.get(linkId) || { commentGroups: [] };
-      if (retryData?.status !== "ok") {
-        markFirstCommentPageFailed(linkId);
-        return;
-      }
-
-      const nextState = cacheCommentPageFromApiData(linkId, 1, retryData) || retryState;
-      updateFeedItemPublishTime(linkId, nextState.linkCreateAt);
-      renderLinkedPreviews(linkId);
-    }).catch(() => markFirstCommentPageFailed(linkId));
-  }
-
-  function fetchCommentPage(linkId, page) {
-    fetchCommentPageData(linkId, page).then((data) => {
-      const state = commentCache.get(linkId) || { commentGroups: [] };
-      if (data?.status !== "ok") {
-        if (page === 1) {
-          retryFailedFirstCommentPage(linkId);
-          return;
-        }
-
-        state.failed = page === 1;
-        state.loadingMore = false;
-        state.loadMoreFailed = page > 1;
-        state.hasMore = false;
-        commentCache.set(linkId, state);
-        renderLinkedPreviews(linkId);
-        return;
-      }
-
-      const nextState = cacheCommentPageFromApiData(linkId, page, data) || state;
-      updateFeedItemPublishTime(linkId, nextState.linkCreateAt);
-      renderLinkedPreviews(linkId);
-    }).catch(() => {
-      if (page === 1) {
-        retryFailedFirstCommentPage(linkId);
-        return;
-      }
-
-      const state = commentCache.get(linkId) || { commentGroups: [] };
-      state.failed = page === 1;
-      state.loadingMore = false;
-      state.loadMoreFailed = page > 1;
-      state.hasMore = false;
-      commentCache.set(linkId, state);
-      renderLinkedPreviews(linkId);
-    });
-  }
-
-  function getLastReplyValue(group) {
-    const lastReply = group.replies?.at(-1);
-    return getCommentId(lastReply) || getCommentId(group.root);
-  }
-
-  function findCommentGroup(linkId, rootCommentId) {
-    const state = commentCache.get(linkId);
-    const group = state?.commentGroups?.find((item) => {
-      return String(getCommentId(item.root)) === String(rootCommentId);
-    });
-
-    return { state, group };
-  }
-
-  function mergeReplyComments(group, replies) {
-    const existingIds = new Set((group.replies || []).map((reply) => String(getCommentId(reply))));
-    const nextReplies = replies.filter((reply) => {
-      const replyId = String(getCommentId(reply));
-      if (!replyId || existingIds.has(replyId)) {
-        return false;
-      }
-      existingIds.add(replyId);
-      return true;
-    });
-
-    group.replies = (group.replies || []).concat(nextReplies);
-    group.replyCount = Math.max(Number(group.replyCount) || 0, group.replies.length);
-    group.repliesHasMore = nextReplies.length > 0
-      && (nextReplies.length >= SUB_COMMENT_PAGE_LIMIT || group.replies.length < group.replyCount);
-  }
-
-  function loadMoreReplyComments(preview, rootCommentId) {
-    const linkId = preview.dataset.linkId;
-    const { state, group } = findCommentGroup(linkId, rootCommentId);
-    if (!linkId || !state || !group || group.repliesLoading) {
-      return;
-    }
-
-    group.repliesLoading = true;
-    group.repliesFailed = false;
-    commentCache.set(linkId, state);
-    renderLinkedPreviews(linkId);
-
-    Promise.all([
-      loadEmojis(),
-      fetchCommentApiJson((options) => buildSubCommentApiUrl(rootCommentId, getLastReplyValue(group), options))
-    ]).then(([, data]) => {
-      const { state: nextState, group: nextGroup } = findCommentGroup(linkId, rootCommentId);
-      if (!nextState || !nextGroup) {
-        return;
-      }
-
-      nextGroup.repliesLoading = false;
-      if (data?.status !== "ok") {
-        nextGroup.repliesFailed = true;
-        commentCache.set(linkId, nextState);
-        renderLinkedPreviews(linkId);
-        return;
-      }
-
-      mergeReplyComments(nextGroup, normalizeSubComments(data, rootCommentId));
-      nextGroup.repliesFailed = false;
-      commentCache.set(linkId, nextState);
-      renderLinkedPreviews(linkId);
-    }).catch(() => {
-      const { state: nextState, group: nextGroup } = findCommentGroup(linkId, rootCommentId);
-      if (!nextState || !nextGroup) {
-        return;
-      }
-
-      nextGroup.repliesLoading = false;
-      nextGroup.repliesFailed = true;
-      commentCache.set(linkId, nextState);
-      renderLinkedPreviews(linkId);
-    });
-  }
-
-  function renderLinkedPreviews(linkId) {
-    const state = commentCache.get(linkId);
-    document.querySelectorAll(`.${PREVIEW_CLASS}`).forEach((node) => {
-      if (node.dataset.linkId !== linkId) {
-        return;
-      }
-
-      const list = node.querySelector(".better-comment-preview__list");
-      const scrollTop = list?.scrollTop || 0;
-      renderPreview(node, state);
-      const nextList = node.querySelector(".better-comment-preview__list");
-      if (nextList) {
-        nextList.scrollTop = scrollTop;
-      }
-    });
-    syncCyToggleControls();
-  }
-
-  function renderAllPreviews() {
-    document.querySelectorAll(`.${PREVIEW_CLASS}`).forEach((node) => {
-      const linkId = node.dataset.linkId || "";
-      const state = commentCache.get(linkId);
-      if (!state) {
-        return;
-      }
-
-      const list = node.querySelector(".better-comment-preview__list");
-      const scrollTop = list?.scrollTop || 0;
-      renderPreview(node, state);
-      const nextList = node.querySelector(".better-comment-preview__list");
-      if (nextList) {
-        nextList.scrollTop = scrollTop;
-      }
-    });
-    syncCyToggleControls();
-  }
-
-  function setHideCyComments(isHidden) {
-    hideCyComments = isHidden;
-    writeHideCyCommentsState(isHidden);
-    syncCyToggleControls();
-    refreshAllCommentFilters();
-  }
-
-  function setCommentPreviewSort(sort) {
-    commentPreviewSort = normalizeCommentPreviewSort(sort);
-    writeCommentPreviewSortState(commentPreviewSort);
-    syncCommentSortControls();
-    refreshAllCommentFilters();
-  }
-
-  function updateCachedComment(commentId, updater) {
-    let changedLinkId = "";
-    commentCache.forEach((state, linkId) => {
-      if (!state?.commentGroups?.length) {
-        return;
-      }
-
-      const changed = state.commentGroups.some((group) => {
-        const comments = [group.root, ...(group.replies || [])];
-        const comment = comments.find((item) => String(getCommentId(item)) === String(commentId));
-        if (!comment) {
-          return false;
-        }
-
-        updater(comment);
-        return true;
-      });
-
-      if (changed) {
-        changedLinkId = linkId;
-      }
-    });
-
-    if (changedLinkId) {
-      renderLinkedPreviews(changedLinkId);
-    }
-
-    return Boolean(changedLinkId);
-  }
-
-  function updateSupportButton(button, count, supported) {
-    const countElement = button.querySelector("span");
-    if (countElement) {
-      countElement.textContent = String(count);
-    }
-    button.classList.toggle("better-comment-preview__up--active", supported);
-    button.disabled = false;
-    delete button.dataset.loading;
-  }
-
-  function supportComment(commentId, button) {
-    if (!commentId || button.dataset.loading === "1") {
-      return;
-    }
-
-    button.dataset.loading = "1";
-    button.disabled = true;
-
-    runAfterIdentityCookiesRestored(() => fetch(buildCommentSupportApiUrl(), {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        accept: "application/json",
-        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
-      },
-      body: new URLSearchParams({
-        comment_id: commentId,
-        support_type: "1"
-      }).toString()
-    })).then((response) => response.json()).then((data) => {
-      if (data?.status !== "ok") {
-        delete button.dataset.loading;
-        button.disabled = false;
-        return;
-      }
-
-      const changed = updateCachedComment(commentId, (comment) => {
-        if (!isCommentSupported(comment)) {
-          comment.up = getCommentUpCount(comment) + 1;
-        }
-        comment.is_support = 1;
-        comment.better_supported = true;
-      });
-
-      if (!changed) {
-        updateSupportButton(button, getCommentUpCount({ up: button.querySelector("span")?.textContent }) + 1, true);
-      }
-    }).catch(() => {
-      delete button.dataset.loading;
-      button.disabled = false;
-    });
-  }
-
-  function getLinkAwardCountElement(linkAwardButton) {
-    return linkAwardButton.querySelector(LINK_AWARD_COUNT_SELECTOR);
-  }
-
-  function getLinkAwardCount(linkAwardButton) {
-    const count = Number(getLinkAwardCountElement(linkAwardButton)?.textContent?.trim() || 0);
-    return Number.isFinite(count) ? count : 0;
-  }
-
-  function updateLinkAwardButtons(linkId, updater) {
-    document.querySelectorAll(`.${ROW_CLASS}`).forEach((row) => {
-      const item = getRowFeedItem(row);
-      if (!item || getLinkIdFromItem(item) !== linkId) {
-        return;
-      }
-
-      const linkAwardButton = item.querySelector(LINK_AWARD_BUTTON_SELECTOR);
-      if (linkAwardButton) {
-        updater(linkAwardButton);
-      }
-    });
-  }
-
-  function awardLink(linkId, linkAwardButton) {
-    if (!linkId || linkAwardButton.dataset.loading === "1") {
-      return;
-    }
-
-    const state = commentCache.get(linkId) || { commentGroups: [] };
-    if (state.linkAwarded) {
-      return;
-    }
-
-    linkAwardButton.dataset.loading = "1";
-    linkAwardButton.classList.add("better-link-award--loading");
-    state.linkAwarding = true;
-    commentCache.set(linkId, state);
-
-    runAfterIdentityCookiesRestored(() => fetch(buildLinkAwardApiUrl(), {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        accept: "application/json",
-        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
-      },
-      body: new URLSearchParams({
-        link_id: linkId,
-        award_type: "1"
-      }).toString()
-    })).then((response) => response.json()).then((data) => {
-      const nextState = commentCache.get(linkId) || state;
-      nextState.linkAwarding = false;
-      if (data?.status === "ok") {
-        nextState.linkAwarded = true;
-        updateLinkAwardButtons(linkId, (button) => {
-          delete button.dataset.loading;
-          button.classList.remove("better-link-award--loading");
-          button.classList.add("better-link-award--active");
-          const countElement = getLinkAwardCountElement(button);
-          if (countElement) {
-            countElement.textContent = String(getLinkAwardCount(button) + 1);
-          }
-        });
-      } else {
-        updateLinkAwardButtons(linkId, (button) => {
-          delete button.dataset.loading;
-          button.classList.remove("better-link-award--loading");
-        });
-      }
-      commentCache.set(linkId, nextState);
-    }).catch(() => {
-      const nextState = commentCache.get(linkId) || state;
-      nextState.linkAwarding = false;
-      commentCache.set(linkId, nextState);
-      updateLinkAwardButtons(linkId, (button) => {
-        delete button.dataset.loading;
-        button.classList.remove("better-link-award--loading");
-      });
-    });
-  }
-
+  // END src\content\comment-cache.js
+  // BEGIN src\content\image-viewer.js
+// 图片查看器、缩放与预加载。
   function ensureImageViewer() {
     let viewer = document.querySelector(`.${IMAGE_VIEWER_CLASS}`);
     if (viewer) {
@@ -11588,31 +11257,6 @@
     unlockPageScroll(IMAGE_VIEWER_CLASS);
   }
 
-  function updateExpandButton(textElement) {
-    const expandButton = textElement.nextElementSibling;
-    if (textElement.scrollHeight > textElement.clientHeight) {
-      expandButton.style.display = "block";
-    }
-  }
-
-  function toggleCommentExpansion(textElement) {
-    const isExpanded = textElement.dataset.expanded === "true";
-    const expandButton = textElement.nextElementSibling;
-    if (isExpanded) {
-      // collapse
-      textElement.dataset.expanded = "false";
-      textElement.style.webkitLineClamp = "3";
-      expandButton.textContent = "展开";
-      expandButton.classList.remove("is-expanded");
-    } else {
-      // expand
-      textElement.dataset.expanded = "true";
-      textElement.style.webkitLineClamp = "none";
-      expandButton.textContent = "收起";
-      expandButton.classList.add("is-expanded");
-    }
-  }
-
   function openImageViewerFromUrls(imageUrls, index = 0) {
     activeImageViewerImages = (Array.isArray(imageUrls) ? imageUrls : []).filter(isSafeCommentImageUrl);
     if (!activeImageViewerImages.length) {
@@ -11674,202 +11318,9 @@
         .filter(isSafeCommentImageUrl);
     openImageViewerFromUrls(viewerImageUrls, Math.max(0, visibleWraps.indexOf(imageWrap)));
   }
-
-  function findCachedComment(linkId, commentId) {
-    const state = commentCache.get(linkId);
-    if (!state?.commentGroups?.length || !commentId) {
-      return { state, group: null, comment: null };
-    }
-
-    for (const group of state.commentGroups) {
-      if (String(getCommentId(group.root)) === String(commentId)) {
-        return { state, group, comment: group.root };
-      }
-
-      const reply = (group.replies || []).find((item) => String(getCommentId(item)) === String(commentId));
-      if (reply) {
-        return { state, group, comment: reply };
-      }
-    }
-
-    return { state, group: null, comment: null };
-  }
-
-  function getPreviewReplyTargetFromElement(element) {
-    if (!element) {
-      return null;
-    }
-
-    const commentId = element.dataset.commentId || "";
-    if (!commentId) {
-      return null;
-    }
-
-    return {
-      commentId,
-      rootCommentId: element.dataset.rootCommentId || commentId,
-      username: element.dataset.commentUsername || ""
-    };
-  }
-
-  function openPreviewReplyForm(preview, target) {
-    const linkId = preview.dataset.linkId || "";
-    if (!linkId || !target?.commentId) {
-      return;
-    }
-
-    const state = commentCache.get(linkId);
-    if (!state) {
-      return;
-    }
-
-    const { comment } = target.commentId === POST_COMMENT_TARGET_ID
-      ? { comment: null }
-      : findCachedComment(linkId, target.commentId);
-    state.activeReplyTarget = {
-      commentId: String(target.commentId),
-      rootCommentId: String(target.rootCommentId || target.commentId),
-      username: target.username || getCommentUserName(comment)
-    };
-    commentCache.set(linkId, state);
-    renderLinkedPreviews(linkId);
-
-    window.requestAnimationFrame(() => {
-      const form = preview.querySelector(".better-comment-preview__reply-form");
-      form?.querySelector(".better-comment-preview__reply-input")?.focus();
-      scheduleRowHeightSync(preview.closest(`.${ROW_CLASS}`));
-    });
-  }
-
-  function closePreviewReplyForm(preview) {
-    const linkId = preview.dataset.linkId || "";
-    const state = commentCache.get(linkId);
-    if (!state?.activeReplyTarget) {
-      return;
-    }
-
-    delete state.activeReplyTarget;
-    commentCache.set(linkId, state);
-    renderLinkedPreviews(linkId);
-  }
-
-  function getPreviewReplyClickTarget(event, preview) {
-    if (!(event.target instanceof Element)) {
-      return null;
-    }
-
-    if (event.target.closest("a, button, input, textarea, select, label, .better-comment-preview__reply-form, .better-comment-preview__images")) {
-      return null;
-    }
-
-    const targetElement = event.target.closest(".better-comment-preview__item[data-comment-id], .better-comment-preview__reply[data-comment-id]");
-    if (!targetElement || !preview.contains(targetElement)) {
-      return null;
-    }
-
-    return getPreviewReplyTargetFromElement(targetElement);
-  }
-
-  function getCreatedCommentFromResponse(data) {
-    const candidates = [
-      data?.result?.comment?.comment?.[0],
-      data?.result?.comment?.[0],
-      data?.result?.comment,
-      data?.comment,
-      data?.result
-    ];
-
-    return candidates.find((item) => item && typeof item === "object" && !Array.isArray(item)) || {};
-  }
-
-  function normalizeCreatedReplyComment(data, text, targetComment) {
-    const created = { ...getCreatedCommentFromResponse(data) };
-    if (!getCommentId(created)) {
-      created.commentid = data?.commentid || data?.comment_id || Date.now();
-    }
-    if (!created.text) {
-      created.text = text;
-    }
-    if (!created.create_at) {
-      created.create_at = Math.floor(Date.now() / 1000);
-    }
-    if (!created.user || typeof created.user !== "object") {
-      created.user = { username: "我" };
-    }
-    if ((!created.replyuser || typeof created.replyuser !== "object") && targetComment?.user) {
-      created.replyuser = targetComment.user;
-    }
-    rememberCommentUserLevels(created);
-    return created;
-  }
-
-  function prependCreatedPostComment(linkId, data, text) {
-    const state = commentCache.get(linkId);
-    if (!state) {
-      return;
-    }
-
-    const createdComment = normalizeCreatedReplyComment(data, text, null);
-    const createdCommentId = String(getCommentId(createdComment));
-    const existingIds = new Set((state.commentGroups || []).map((group) => String(getCommentId(group.root))));
-    if (!existingIds.has(createdCommentId)) {
-      state.commentGroups = [{
-        root: createdComment,
-        replies: [],
-        originalIndex: -1,
-        replyCount: 0,
-        repliesHasMore: false,
-        repliesLoading: false,
-        repliesFailed: false
-      }].concat(state.commentGroups || []);
-    }
-    delete state.activeReplyTarget;
-    state.commentCount = String((Number.parseInt(state.commentCount, 10) || 0) + 1);
-    commentCache.set(linkId, state);
-    renderLinkedPreviews(linkId);
-  }
-
-  function appendCreatedReplyComment(linkId, rootCommentId, replyCommentId, data, text) {
-    const { state, group } = findCommentGroup(linkId, rootCommentId);
-    if (!state || !group) {
-      return;
-    }
-
-    const targetComment = findCachedComment(linkId, replyCommentId).comment || group.root;
-    const createdComment = normalizeCreatedReplyComment(data, text, targetComment);
-    const createdCommentId = String(getCommentId(createdComment));
-    const existingIds = new Set((group.replies || []).map((reply) => String(getCommentId(reply))));
-    if (!existingIds.has(createdCommentId)) {
-      group.replies = (group.replies || []).concat(createdComment);
-    }
-    group.replyCount = Math.max(Number(group.replyCount) || 0, group.replies.length);
-    delete state.activeReplyTarget;
-    state.commentCount = String((Number.parseInt(state.commentCount, 10) || 0) + 1);
-    commentCache.set(linkId, state);
-    renderLinkedPreviews(linkId);
-  }
-
-  function setReplyFormSending(form, isSending) {
-    form.dataset.submitting = isSending ? "true" : "false";
-    const editor = form.querySelector(".better-comment-preview__reply-input");
-    if (editor) {
-      editor.setAttribute("contenteditable", isSending ? "false" : "true");
-    }
-    form.querySelectorAll("button").forEach((element) => {
-      element.disabled = isSending;
-    });
-  }
-
-  function setReplyFormStatus(form, message, isError = false) {
-    const status = form.querySelector(".better-comment-preview__reply-status");
-    if (!status) {
-      return;
-    }
-
-    status.textContent = message;
-    status.classList.toggle("is-error", isError);
-  }
-
+  // END src\content\image-viewer.js
+  // BEGIN src\content\emoji-picker.js
+// 回复表情菜单及编辑器选区。
   function getEmojiShortcode(emoji) {
     const token = String(emoji?.token || emoji?.code || "").trim().replace(/^\[/, "").replace(/\]$/, "");
     return token ? `[${token}]` : "";
@@ -12146,6 +11597,203 @@
     saveReplyEditorSelection(form);
     recordEmojiUsage(emojiText);
   }
+  // END src\content\emoji-picker.js
+  // BEGIN src\content\reply-form.js
+// 评论回复表单与图片选择。
+  function findCachedComment(linkId, commentId) {
+    const state = commentCache.get(linkId);
+    if (!state?.commentGroups?.length || !commentId) {
+      return { state, group: null, comment: null };
+    }
+
+    for (const group of state.commentGroups) {
+      if (String(getCommentId(group.root)) === String(commentId)) {
+        return { state, group, comment: group.root };
+      }
+
+      const reply = (group.replies || []).find((item) => String(getCommentId(item)) === String(commentId));
+      if (reply) {
+        return { state, group, comment: reply };
+      }
+    }
+
+    return { state, group: null, comment: null };
+  }
+
+  function getPreviewReplyTargetFromElement(element) {
+    if (!element) {
+      return null;
+    }
+
+    const commentId = element.dataset.commentId || "";
+    if (!commentId) {
+      return null;
+    }
+
+    return {
+      commentId,
+      rootCommentId: element.dataset.rootCommentId || commentId,
+      username: element.dataset.commentUsername || ""
+    };
+  }
+
+  function openPreviewReplyForm(preview, target) {
+    const linkId = preview.dataset.linkId || "";
+    if (!linkId || !target?.commentId) {
+      return;
+    }
+
+    const state = commentCache.get(linkId);
+    if (!state) {
+      return;
+    }
+
+    const { comment } = target.commentId === POST_COMMENT_TARGET_ID
+      ? { comment: null }
+      : findCachedComment(linkId, target.commentId);
+    state.activeReplyTarget = {
+      commentId: String(target.commentId),
+      rootCommentId: String(target.rootCommentId || target.commentId),
+      username: target.username || getCommentUserName(comment)
+    };
+    commentCache.set(linkId, state);
+    renderLinkedPreviews(linkId);
+
+    window.requestAnimationFrame(() => {
+      const form = preview.querySelector(".better-comment-preview__reply-form");
+      form?.querySelector(".better-comment-preview__reply-input")?.focus();
+      scheduleRowHeightSync(preview.closest(`.${ROW_CLASS}`));
+    });
+  }
+
+  function closePreviewReplyForm(preview) {
+    const linkId = preview.dataset.linkId || "";
+    const state = commentCache.get(linkId);
+    if (!state?.activeReplyTarget) {
+      return;
+    }
+
+    delete state.activeReplyTarget;
+    commentCache.set(linkId, state);
+    renderLinkedPreviews(linkId);
+  }
+
+  function getPreviewReplyClickTarget(event, preview) {
+    if (!(event.target instanceof Element)) {
+      return null;
+    }
+
+    if (event.target.closest("a, button, input, textarea, select, label, .better-comment-preview__reply-form, .better-comment-preview__images")) {
+      return null;
+    }
+
+    const targetElement = event.target.closest(".better-comment-preview__item[data-comment-id], .better-comment-preview__reply[data-comment-id]");
+    if (!targetElement || !preview.contains(targetElement)) {
+      return null;
+    }
+
+    return getPreviewReplyTargetFromElement(targetElement);
+  }
+
+  function getCreatedCommentFromResponse(data) {
+    const candidates = [
+      data?.result?.comment?.comment?.[0],
+      data?.result?.comment?.[0],
+      data?.result?.comment,
+      data?.comment,
+      data?.result
+    ];
+
+    return candidates.find((item) => item && typeof item === "object" && !Array.isArray(item)) || {};
+  }
+
+  function normalizeCreatedReplyComment(data, text, targetComment) {
+    const created = { ...getCreatedCommentFromResponse(data) };
+    if (!getCommentId(created)) {
+      created.commentid = data?.commentid || data?.comment_id || Date.now();
+    }
+    if (!created.text) {
+      created.text = text;
+    }
+    if (!created.create_at) {
+      created.create_at = Math.floor(Date.now() / 1000);
+    }
+    if (!created.user || typeof created.user !== "object") {
+      created.user = { username: "我" };
+    }
+    if ((!created.replyuser || typeof created.replyuser !== "object") && targetComment?.user) {
+      created.replyuser = targetComment.user;
+    }
+    rememberCommentUserLevels(created);
+    return created;
+  }
+
+  function prependCreatedPostComment(linkId, data, text) {
+    const state = commentCache.get(linkId);
+    if (!state) {
+      return;
+    }
+
+    const createdComment = normalizeCreatedReplyComment(data, text, null);
+    const createdCommentId = String(getCommentId(createdComment));
+    const existingIds = new Set((state.commentGroups || []).map((group) => String(getCommentId(group.root))));
+    if (!existingIds.has(createdCommentId)) {
+      state.commentGroups = [{
+        root: createdComment,
+        replies: [],
+        originalIndex: -1,
+        replyCount: 0,
+        repliesHasMore: false,
+        repliesLoading: false,
+        repliesFailed: false
+      }].concat(state.commentGroups || []);
+    }
+    delete state.activeReplyTarget;
+    state.commentCount = String((Number.parseInt(state.commentCount, 10) || 0) + 1);
+    commentCache.set(linkId, state);
+    renderLinkedPreviews(linkId);
+  }
+
+  function appendCreatedReplyComment(linkId, rootCommentId, replyCommentId, data, text) {
+    const { state, group } = findCommentGroup(linkId, rootCommentId);
+    if (!state || !group) {
+      return;
+    }
+
+    const targetComment = findCachedComment(linkId, replyCommentId).comment || group.root;
+    const createdComment = normalizeCreatedReplyComment(data, text, targetComment);
+    const createdCommentId = String(getCommentId(createdComment));
+    const existingIds = new Set((group.replies || []).map((reply) => String(getCommentId(reply))));
+    if (!existingIds.has(createdCommentId)) {
+      group.replies = (group.replies || []).concat(createdComment);
+    }
+    group.replyCount = Math.max(Number(group.replyCount) || 0, group.replies.length);
+    delete state.activeReplyTarget;
+    state.commentCount = String((Number.parseInt(state.commentCount, 10) || 0) + 1);
+    commentCache.set(linkId, state);
+    renderLinkedPreviews(linkId);
+  }
+
+  function setReplyFormSending(form, isSending) {
+    form.dataset.submitting = isSending ? "true" : "false";
+    const editor = form.querySelector(".better-comment-preview__reply-input");
+    if (editor) {
+      editor.setAttribute("contenteditable", isSending ? "false" : "true");
+    }
+    form.querySelectorAll("button").forEach((element) => {
+      element.disabled = isSending;
+    });
+  }
+
+  function setReplyFormStatus(form, message, isError = false) {
+    const status = form.querySelector(".better-comment-preview__reply-status");
+    if (!status) {
+      return;
+    }
+
+    status.textContent = message;
+    status.classList.toggle("is-error", isError);
+  }
 
   function getReplyFormImages(form) {
     return Array.isArray(form._betterReplyImages) ? form._betterReplyImages : [];
@@ -12246,155 +11894,6 @@
     setReplyFormStatus(form, "");
   }
 
-  function encodeCosComponent(value) {
-    return encodeURIComponent(String(value))
-      .replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-  }
-
-  function encodeCosPath(path) {
-    return `/${String(path || "").replace(/^\/+/, "").split("/").map(encodeCosComponent).join("/")}`;
-  }
-
-  function bytesToHex(bytes) {
-    return Array.from(bytes)
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
-  }
-
-  function sha1Hex(input) {
-    return crypto.subtle.digest("SHA-1", new TextEncoder().encode(input))
-      .then((buffer) => bytesToHex(new Uint8Array(buffer)));
-  }
-
-  function hmacSha1Hex(key, input) {
-    return crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(key),
-      { name: "HMAC", hash: "SHA-1" },
-      false,
-      ["sign"]
-    ).then((cryptoKey) => crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(input)))
-      .then((buffer) => bytesToHex(new Uint8Array(buffer)));
-  }
-
-  async function buildCosPutAuthorization({ key, host, credentials, startTime, expiredTime }) {
-    const signTime = `${startTime};${expiredTime}`;
-    const method = "put";
-    const canonicalUri = encodeCosPath(key);
-    const httpString = `${method}\n${canonicalUri}\n\nhost=${encodeCosComponent(host).toLowerCase()}\n`;
-    const stringToSign = `sha1\n${signTime}\n${await sha1Hex(httpString)}\n`;
-    const signKey = await hmacSha1Hex(credentials.tmpSecretKey, signTime);
-    const signature = await hmacSha1Hex(signKey, stringToSign);
-
-    return [
-      "q-sign-algorithm=sha1",
-      `q-ak=${credentials.tmpSecretId}`,
-      `q-sign-time=${signTime}`,
-      `q-key-time=${signTime}`,
-      "q-header-list=host",
-      "q-url-param-list=",
-      `q-signature=${signature}`
-    ].join("&");
-  }
-
-  function postCommentApiForm(url, body) {
-    return fetch(url, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        accept: "application/json",
-        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
-      },
-      body: new URLSearchParams(body).toString()
-    }).then((response) => response.json());
-  }
-
-  function requestCommentUploadInfo(images) {
-    return postCommentApiForm(buildCommentUploadInfoApiUrl(), {
-      file_infos: JSON.stringify(images.map((image) => ({
-        name: image.file.name || "image.png",
-        mimetype: image.file.type || "image/png",
-        fsize: image.file.size || 0,
-        width: image.width || 0,
-        height: image.height || 0
-      }))),
-      scope: "bbs",
-      need_cache: "0"
-    });
-  }
-
-  function requestCommentUploadToken(bucket, keys, images) {
-    return postCommentApiForm(buildCommentUploadTokenApiUrl(), {
-      bucket,
-      keys: JSON.stringify(keys),
-      mimetypes: JSON.stringify(images.map((image) => image.file.type || "image/png")),
-      is_multipart_upload: "0"
-    });
-  }
-
-  function requestCommentUploadCallback(keys) {
-    return postCommentApiForm(buildCommentUploadCallbackApiUrl(), {
-      keys: JSON.stringify(keys)
-    });
-  }
-
-  async function uploadCommentImageToCos(image, key, uploadInfo, tokenInfo) {
-    const credentials = tokenInfo?.credentials;
-    if (!credentials?.tmpSecretId || !credentials?.tmpSecretKey || !credentials?.sessionToken) {
-      throw new Error("图片上传凭证无效");
-    }
-
-    const host = `${uploadInfo.bucket}.cos.${uploadInfo.region}.myqcloud.com`;
-    const url = `https://${host}${encodeCosPath(key)}`;
-    const authorization = await buildCosPutAuthorization({
-      key,
-      host,
-      credentials,
-      startTime: tokenInfo.startTime || Math.floor(Date.now() / 1000),
-      expiredTime: tokenInfo.expiredTime || Math.floor(Date.now() / 1000) + 600
-    });
-    const response = await fetch(url, {
-      method: "PUT",
-      headers: {
-        authorization,
-        "content-type": image.file.type || "application/octet-stream",
-        "x-cos-security-token": credentials.sessionToken
-      },
-      body: image.file
-    });
-    if (!response.ok) {
-      throw new Error("图片上传失败");
-    }
-  }
-
-  async function uploadReplyFormImages(images) {
-    if (!images.length) {
-      return [];
-    }
-
-    const infoData = await requestCommentUploadInfo(images);
-    const uploadInfo = infoData?.result;
-    const keys = uploadInfo?.keys || [];
-    if (infoData?.status !== "ok" || !uploadInfo?.bucket || !uploadInfo?.region || keys.length !== images.length) {
-      throw new Error(infoData?.msg || "获取图片上传信息失败");
-    }
-
-    const tokenData = await requestCommentUploadToken(uploadInfo.bucket, keys, images);
-    const tokenInfo = tokenData?.result;
-    if (tokenData?.status !== "ok" || !tokenInfo?.credentials) {
-      throw new Error(tokenData?.msg || "获取图片上传凭证失败");
-    }
-
-    await Promise.all(images.map((image, index) => uploadCommentImageToCos(image, keys[index], uploadInfo, tokenInfo)));
-
-    const callbackData = await requestCommentUploadCallback(keys);
-    const previewUrls = callbackData?.result?.preview_urls || callbackData?.result?.thumbs || [];
-    if (callbackData?.status !== "ok" || previewUrls.length !== images.length) {
-      throw new Error(callbackData?.msg || "图片上传回调失败");
-    }
-    return previewUrls;
-  }
-
   async function submitPreviewReplyForm(preview, form) {
     const linkId = preview.dataset.linkId || "";
     const replyCommentId = form.dataset.commentId || "";
@@ -12448,6 +11947,160 @@
       setReplyFormSending(form, false);
       setReplyFormStatus(form, error?.message || "发送失败", true);
       editor?.focus();
+    });
+  }
+  // END src\content\reply-form.js
+  // BEGIN src\content\comment-preview.js
+// 评论预览加载、交互与分页。
+  function requestCommentApiJson(buildUrl, includeIdentity) {
+    return fetch(buildUrl({ includeHeyboxId: includeIdentity }), {
+      credentials: "include",
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        accept: "*/*"
+      }
+    }).then((response) => response.json());
+  }
+
+  async function fetchCommentApiJson(buildUrl) {
+    try {
+      const data = await runWithSanitizedCommentCookie(() => requestCommentApiJson(buildUrl, false));
+      if (data?.status === "ok") return data;
+    } catch {
+      // 临时规则不可用或匿名请求失败时，回退到登录态请求。
+    }
+    return requestCommentApiJson(buildUrl, true);
+  }
+
+  function fetchCommentApiJsonWithIdentity(buildUrl) {
+    return requestCommentApiJson(buildUrl, true);
+  }
+
+  function retryFirstCommentPageWithIdentity(linkId) {
+    return delay(COMMENT_IDENTITY_RETRY_DELAY)
+      .then(() => fetchCommentPageData(linkId, 1, { identityOnly: true }));
+  }
+
+  async function fetchCommentPage(linkId, page) {
+    let data = await fetchCommentPageData(linkId, page).catch(() => null);
+    if (page === 1 && data?.status !== "ok") {
+      data = await retryFirstCommentPageWithIdentity(linkId).catch(() => null);
+    }
+    if (data?.status === "ok") {
+      const state = cacheCommentPageFromApiData(linkId, page, data);
+      updateFeedItemPublishTime(linkId, state.linkCreateAt);
+    } else {
+      const state = commentCache.get(linkId) || { commentGroups: [] };
+      state.failed = page === 1;
+      state.loadingMore = false;
+      state.loadMoreFailed = page > 1;
+      state.hasMore = false;
+      commentCache.set(linkId, state);
+    }
+    renderLinkedPreviews(linkId);
+  }
+
+  function getLastReplyValue(group) {
+    const lastReply = group.replies?.at(-1);
+    return getCommentId(lastReply) || getCommentId(group.root);
+  }
+
+  function findCommentGroup(linkId, rootCommentId) {
+    const state = commentCache.get(linkId);
+    const group = state?.commentGroups?.find((item) => {
+      return String(getCommentId(item.root)) === String(rootCommentId);
+    });
+
+    return { state, group };
+  }
+
+  function mergeReplyComments(group, replies) {
+    const existingIds = new Set((group.replies || []).map((reply) => String(getCommentId(reply))));
+    const nextReplies = replies.filter((reply) => {
+      const replyId = String(getCommentId(reply));
+      if (!replyId || existingIds.has(replyId)) {
+        return false;
+      }
+      existingIds.add(replyId);
+      return true;
+    });
+
+    group.replies = (group.replies || []).concat(nextReplies);
+    group.replyCount = Math.max(Number(group.replyCount) || 0, group.replies.length);
+    group.repliesHasMore = nextReplies.length > 0
+      && (nextReplies.length >= SUB_COMMENT_PAGE_LIMIT || group.replies.length < group.replyCount);
+  }
+
+  function loadMoreReplyComments(preview, rootCommentId) {
+    const linkId = preview.dataset.linkId;
+    const { state, group } = findCommentGroup(linkId, rootCommentId);
+    if (!linkId || !state || !group || group.repliesLoading) {
+      return;
+    }
+
+    group.repliesLoading = true;
+    group.repliesFailed = false;
+    commentCache.set(linkId, state);
+    renderLinkedPreviews(linkId);
+
+    Promise.all([
+      loadEmojis(),
+      fetchCommentApiJson((options) => buildSubCommentApiUrl(rootCommentId, getLastReplyValue(group), options))
+    ]).then(([, data]) => {
+      const { state: nextState, group: nextGroup } = findCommentGroup(linkId, rootCommentId);
+      if (!nextState || !nextGroup) {
+        return;
+      }
+
+      nextGroup.repliesLoading = false;
+      if (data?.status !== "ok") {
+        nextGroup.repliesFailed = true;
+        commentCache.set(linkId, nextState);
+        renderLinkedPreviews(linkId);
+        return;
+      }
+
+      mergeReplyComments(nextGroup, normalizeSubComments(data, rootCommentId));
+      nextGroup.repliesFailed = false;
+      commentCache.set(linkId, nextState);
+      renderLinkedPreviews(linkId);
+    }).catch(() => {
+      const { state: nextState, group: nextGroup } = findCommentGroup(linkId, rootCommentId);
+      if (!nextState || !nextGroup) {
+        return;
+      }
+
+      nextGroup.repliesLoading = false;
+      nextGroup.repliesFailed = true;
+      commentCache.set(linkId, nextState);
+      renderLinkedPreviews(linkId);
+    });
+  }
+
+  function renderLinkedPreviews(linkId) {
+    const state = commentCache.get(linkId);
+    forEachFeedItem(linkId, (item) => {
+      const preview = item.closest(`.${ROW_CLASS}`)?.querySelector(`.${PREVIEW_CLASS}`);
+      if (preview?.dataset.linkId === linkId) refreshPreview(preview, state);
+    });
+  }
+
+  function refreshPreview(node, state) {
+    const scrollTop = node.querySelector(".better-comment-preview__list")?.scrollTop || 0;
+    renderPreview(node, state);
+    const list = node.querySelector(".better-comment-preview__list");
+    if (list) list.scrollTop = scrollTop;
+  }
+
+  function renderAllPreviews() {
+    document.querySelectorAll(`.${PREVIEW_CLASS}`).forEach((node) => {
+      const linkId = node.dataset.linkId || "";
+      const state = commentCache.get(linkId);
+      if (!state) {
+        return;
+      }
+
+      refreshPreview(node, state);
     });
   }
 
@@ -12753,6 +12406,355 @@
 
     previewObserver.observe(preview);
   }
+  // END src\content\comment-preview.js
+  // BEGIN src\content\feed.js
+// 信息流、评论操作和图片上传。
+  function setHideCyComments(isHidden) {
+    hideCyComments = isHidden;
+    writeHideCyCommentsState(isHidden);
+    syncCyToggleControls();
+    refreshAllCommentFilters();
+  }
+
+  function setCommentPreviewSort(sort) {
+    commentPreviewSort = normalizeCommentPreviewSort(sort);
+    writeCommentPreviewSortState(commentPreviewSort);
+    syncCommentSortControls();
+    refreshAllCommentFilters();
+  }
+
+  function updateCachedComment(commentId, updater) {
+    let changedLinkId = "";
+    commentCache.forEach((state, linkId) => {
+      if (!state?.commentGroups?.length) {
+        return;
+      }
+
+      const changed = state.commentGroups.some((group) => {
+        const comments = [group.root, ...(group.replies || [])];
+        const comment = comments.find((item) => String(getCommentId(item)) === String(commentId));
+        if (!comment) {
+          return false;
+        }
+
+        updater(comment);
+        return true;
+      });
+
+      if (changed) {
+        changedLinkId = linkId;
+      }
+    });
+
+    if (changedLinkId) {
+      renderLinkedPreviews(changedLinkId);
+    }
+
+    return Boolean(changedLinkId);
+  }
+
+  function updateSupportButton(button, count, supported) {
+    const countElement = button.querySelector("span");
+    if (countElement) {
+      countElement.textContent = String(count);
+    }
+    button.classList.toggle("better-comment-preview__up--active", supported);
+    button.disabled = false;
+    delete button.dataset.loading;
+  }
+
+  function supportComment(commentId, button) {
+    if (!commentId || button.dataset.loading === "1") {
+      return;
+    }
+
+    button.dataset.loading = "1";
+    button.disabled = true;
+
+    runAfterIdentityCookiesRestored(() => fetch(buildCommentSupportApiUrl(), {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
+      },
+      body: new URLSearchParams({
+        comment_id: commentId,
+        support_type: "1"
+      }).toString()
+    })).then((response) => response.json()).then((data) => {
+      if (data?.status !== "ok") {
+        delete button.dataset.loading;
+        button.disabled = false;
+        return;
+      }
+
+      const changed = updateCachedComment(commentId, (comment) => {
+        if (!isCommentSupported(comment)) {
+          comment.up = getCommentUpCount(comment) + 1;
+        }
+        comment.is_support = 1;
+        comment.better_supported = true;
+      });
+
+      if (!changed) {
+        updateSupportButton(button, getCommentUpCount({ up: button.querySelector("span")?.textContent }) + 1, true);
+      }
+    }).catch(() => {
+      delete button.dataset.loading;
+      button.disabled = false;
+    });
+  }
+
+  function getLinkAwardCountElement(linkAwardButton) {
+    return linkAwardButton.querySelector(LINK_AWARD_COUNT_SELECTOR);
+  }
+
+  function getLinkAwardCount(linkAwardButton) {
+    const count = Number(getLinkAwardCountElement(linkAwardButton)?.textContent?.trim() || 0);
+    return Number.isFinite(count) ? count : 0;
+  }
+
+  function updateLinkAwardButtons(linkId, updater) {
+    forEachFeedItem(linkId, (item) => {
+      const linkAwardButton = item.querySelector(LINK_AWARD_BUTTON_SELECTOR);
+      if (linkAwardButton) {
+        updater(linkAwardButton);
+      }
+    });
+  }
+
+  function awardLink(linkId, linkAwardButton) {
+    if (!linkId || linkAwardButton.dataset.loading === "1") {
+      return;
+    }
+
+    const state = commentCache.get(linkId) || { commentGroups: [] };
+    if (state.linkAwarded) {
+      return;
+    }
+
+    linkAwardButton.dataset.loading = "1";
+    linkAwardButton.classList.add("better-link-award--loading");
+    state.linkAwarding = true;
+    commentCache.set(linkId, state);
+
+    runAfterIdentityCookiesRestored(() => fetch(buildLinkAwardApiUrl(), {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
+      },
+      body: new URLSearchParams({
+        link_id: linkId,
+        award_type: "1"
+      }).toString()
+    })).then((response) => response.json()).then((data) => {
+      const nextState = commentCache.get(linkId) || state;
+      nextState.linkAwarding = false;
+      if (data?.status === "ok") {
+        nextState.linkAwarded = true;
+        updateLinkAwardButtons(linkId, (button) => {
+          delete button.dataset.loading;
+          button.classList.remove("better-link-award--loading");
+          button.classList.add("better-link-award--active");
+          const countElement = getLinkAwardCountElement(button);
+          if (countElement) {
+            countElement.textContent = String(getLinkAwardCount(button) + 1);
+          }
+        });
+      } else {
+        updateLinkAwardButtons(linkId, (button) => {
+          delete button.dataset.loading;
+          button.classList.remove("better-link-award--loading");
+        });
+      }
+      commentCache.set(linkId, nextState);
+    }).catch(() => {
+      const nextState = commentCache.get(linkId) || state;
+      nextState.linkAwarding = false;
+      commentCache.set(linkId, nextState);
+      updateLinkAwardButtons(linkId, (button) => {
+        delete button.dataset.loading;
+        button.classList.remove("better-link-award--loading");
+      });
+    });
+  }
+
+  function updateExpandButton(textElement) {
+    const expandButton = textElement.nextElementSibling;
+    if (textElement.scrollHeight > textElement.clientHeight) {
+      expandButton.style.display = "block";
+    }
+  }
+
+  function toggleCommentExpansion(textElement) {
+    const isExpanded = textElement.dataset.expanded === "true";
+    const expandButton = textElement.nextElementSibling;
+    if (isExpanded) {
+      // collapse
+      textElement.dataset.expanded = "false";
+      textElement.style.webkitLineClamp = "3";
+      expandButton.textContent = "展开";
+      expandButton.classList.remove("is-expanded");
+    } else {
+      // expand
+      textElement.dataset.expanded = "true";
+      textElement.style.webkitLineClamp = "none";
+      expandButton.textContent = "收起";
+      expandButton.classList.add("is-expanded");
+    }
+  }
+
+  function encodeCosComponent(value) {
+    return encodeURIComponent(String(value))
+      .replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  }
+
+  function encodeCosPath(path) {
+    return `/${String(path || "").replace(/^\/+/, "").split("/").map(encodeCosComponent).join("/")}`;
+  }
+
+  function bytesToHex(bytes) {
+    return Array.from(bytes)
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  function sha1Hex(input) {
+    return crypto.subtle.digest("SHA-1", new TextEncoder().encode(input))
+      .then((buffer) => bytesToHex(new Uint8Array(buffer)));
+  }
+
+  function hmacSha1Hex(key, input) {
+    return crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(key),
+      { name: "HMAC", hash: "SHA-1" },
+      false,
+      ["sign"]
+    ).then((cryptoKey) => crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(input)))
+      .then((buffer) => bytesToHex(new Uint8Array(buffer)));
+  }
+
+  async function buildCosPutAuthorization({ key, host, credentials, startTime, expiredTime }) {
+    const signTime = `${startTime};${expiredTime}`;
+    const method = "put";
+    const canonicalUri = encodeCosPath(key);
+    const httpString = `${method}\n${canonicalUri}\n\nhost=${encodeCosComponent(host).toLowerCase()}\n`;
+    const stringToSign = `sha1\n${signTime}\n${await sha1Hex(httpString)}\n`;
+    const signKey = await hmacSha1Hex(credentials.tmpSecretKey, signTime);
+    const signature = await hmacSha1Hex(signKey, stringToSign);
+
+    return [
+      "q-sign-algorithm=sha1",
+      `q-ak=${credentials.tmpSecretId}`,
+      `q-sign-time=${signTime}`,
+      `q-key-time=${signTime}`,
+      "q-header-list=host",
+      "q-url-param-list=",
+      `q-signature=${signature}`
+    ].join("&");
+  }
+
+  function postCommentApiForm(url, body) {
+    return fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded;charset=utf-8"
+      },
+      body: new URLSearchParams(body).toString()
+    }).then((response) => response.json());
+  }
+
+  function requestCommentUploadInfo(images) {
+    return postCommentApiForm(buildCommentUploadInfoApiUrl(), {
+      file_infos: JSON.stringify(images.map((image) => ({
+        name: image.file.name || "image.png",
+        mimetype: image.file.type || "image/png",
+        fsize: image.file.size || 0,
+        width: image.width || 0,
+        height: image.height || 0
+      }))),
+      scope: "bbs",
+      need_cache: "0"
+    });
+  }
+
+  function requestCommentUploadToken(bucket, keys, images) {
+    return postCommentApiForm(buildCommentUploadTokenApiUrl(), {
+      bucket,
+      keys: JSON.stringify(keys),
+      mimetypes: JSON.stringify(images.map((image) => image.file.type || "image/png")),
+      is_multipart_upload: "0"
+    });
+  }
+
+  function requestCommentUploadCallback(keys) {
+    return postCommentApiForm(buildCommentUploadCallbackApiUrl(), {
+      keys: JSON.stringify(keys)
+    });
+  }
+
+  async function uploadCommentImageToCos(image, key, uploadInfo, tokenInfo) {
+    const credentials = tokenInfo?.credentials;
+    if (!credentials?.tmpSecretId || !credentials?.tmpSecretKey || !credentials?.sessionToken) {
+      throw new Error("图片上传凭证无效");
+    }
+
+    const host = `${uploadInfo.bucket}.cos.${uploadInfo.region}.myqcloud.com`;
+    const url = `https://${host}${encodeCosPath(key)}`;
+    const authorization = await buildCosPutAuthorization({
+      key,
+      host,
+      credentials,
+      startTime: tokenInfo.startTime || Math.floor(Date.now() / 1000),
+      expiredTime: tokenInfo.expiredTime || Math.floor(Date.now() / 1000) + 600
+    });
+    const response = await fetch(url, {
+      method: "PUT",
+      headers: {
+        authorization,
+        "content-type": image.file.type || "application/octet-stream",
+        "x-cos-security-token": credentials.sessionToken
+      },
+      body: image.file
+    });
+    if (!response.ok) {
+      throw new Error("图片上传失败");
+    }
+  }
+
+  async function uploadReplyFormImages(images) {
+    if (!images.length) {
+      return [];
+    }
+
+    const infoData = await requestCommentUploadInfo(images);
+    const uploadInfo = infoData?.result;
+    const keys = uploadInfo?.keys || [];
+    if (infoData?.status !== "ok" || !uploadInfo?.bucket || !uploadInfo?.region || keys.length !== images.length) {
+      throw new Error(infoData?.msg || "获取图片上传信息失败");
+    }
+
+    const tokenData = await requestCommentUploadToken(uploadInfo.bucket, keys, images);
+    const tokenInfo = tokenData?.result;
+    if (tokenData?.status !== "ok" || !tokenInfo?.credentials) {
+      throw new Error(tokenData?.msg || "获取图片上传凭证失败");
+    }
+
+    await Promise.all(images.map((image, index) => uploadCommentImageToCos(image, keys[index], uploadInfo, tokenInfo)));
+
+    const callbackData = await requestCommentUploadCallback(keys);
+    const previewUrls = callbackData?.result?.preview_urls || callbackData?.result?.thumbs || [];
+    if (callbackData?.status !== "ok" || previewUrls.length !== images.length) {
+      throw new Error(callbackData?.msg || "图片上传回调失败");
+    }
+    return previewUrls;
+  }
 
   function getLinkIdFromItem(item) {
     const href = item.getAttribute("href") || "";
@@ -13025,16 +13027,7 @@
   }
 
   function updateFeedItemPublishTime(linkId, timestamp) {
-    if (!timestamp) {
-      return;
-    }
-
-    document.querySelectorAll(`.${ROW_CLASS}`).forEach((row) => {
-      const item = getRowFeedItem(row);
-      if (item && getLinkIdFromItem(item) === linkId) {
-        setFeedItemPublishTime(item, timestamp);
-      }
-    });
+    if (timestamp) forEachFeedItem(linkId, (item) => setFeedItemPublishTime(item, timestamp));
   }
 
   function ensureAiSummaryButton(item) {
@@ -13068,7 +13061,6 @@
     document.querySelectorAll(FEED_ITEM_SELECTOR).forEach(ensureAiSummaryButton);
     ensureLinkPageAiSummaryButton();
   }
-
   // END src\content\feed.js
   // BEGIN src\content\ai-summary.js
 // AI 总结弹窗、Markdown 渲染和总结请求编排。
@@ -13199,7 +13191,7 @@
         autoPopup: input.checked
       });
       window.dispatchEvent(new CustomEvent(AI_SETTINGS_SAVE_EVENT, {
-        detail: JSON.stringify(aiSettings)
+        detail: JSON.stringify(aiPreferences(aiSettings))
       }));
     });
     const dialog = modal.querySelector(".better-ai-summary__dialog");
@@ -13462,8 +13454,7 @@
   }
 
   function findFeedItemByLinkId(linkId) {
-    return Array.from(document.querySelectorAll(FEED_ITEM_SELECTOR))
-      .find((item) => getLinkIdFromItem(item) === String(linkId)) || null;
+    return feedItemsById.get(String(linkId))?.values().next().value || null;
   }
 
   function renderInlineMarkdown(text) {
@@ -13825,7 +13816,7 @@
       return Promise.resolve(getSummaryCommentLines(cachedState.commentGroups));
     }
 
-    return fetchSummaryCommentPages(linkId, 1).then((state) => {
+    return fetchSummaryCommentPages(linkId, (cachedState?.page || 0) + 1).then((state) => {
       return getSummaryCommentLines(state?.commentGroups);
     });
   }
@@ -13862,60 +13853,19 @@
   }
 
   function summarizeFeedItem(item, linkId, button, options = {}) {
-    if (button?.classList.contains("is-loading")) {
-      return;
-    }
-
     const title = item.querySelector(".bbs-content__title")?.textContent?.trim() || "AI 总结";
-    if (!options.force && aiSummaryCache.has(linkId)) {
-      const cachedSummary = normalizeAiSummaryCacheEntry(aiSummaryCache.get(linkId));
-      setAiButtonComplete(button, true);
-      setAiSummaryModal(title, cachedSummary.content, false, linkId, cachedSummary.elapsedMs);
-      return;
-    }
-
-    if (!isAiConfigured()) {
-      openSettingsPanelTab(SETTINGS_TABS.AI);
-      return;
-    }
-
-    setAiButtonLoading(button, true);
-    const summaryStartTime = performance.now();
-    Promise.all([ensureSummaryContext(linkId), aiSettings.allowEmoji ? loadEmojis() : Promise.resolve(emojiCache)]).then(([{ commentLines, linkDetail }]) => {
-      const payload = getFeedItemSummaryPayload(item, linkId, commentLines, linkDetail);
-      return requestAiChat([
-        {
-          role: "system",
-          content: buildAiSummarySystemPrompt()
-        },
-        {
-          role: "user",
-          content: payload
-        }
-      ]).then((summary) => ({ summary, payload }));
-    }).then(({ summary, payload }) => {
-      const elapsedMs = performance.now() - summaryStartTime;
-      const content = cleanAiSummaryContent(summary, aiSettings.allowEmoji) || "没有生成总结。";
-      aiSummaryCache.set(linkId, { content, elapsedMs, payload, chatMessages: [] });
-      setAiButtonComplete(button, true);
-      if (aiSettings.autoPopup) {
-        setAiSummaryModal(title, content, false, linkId, elapsedMs);
-      }
-    }).catch((error) => {
-      setAiButtonComplete(button, false);
-      setAiSummaryModal(title, error?.message || "AI 总结失败", true, linkId, performance.now() - summaryStartTime);
-    }).finally(() => {
-      setAiButtonLoading(button, false);
-    });
+    summarizePost(linkId, title, button, options, (lines, detail) =>
+      getFeedItemSummaryPayload(item, linkId, lines, detail));
   }
 
   function summarizeLinkPage(button, options = {}) {
     const linkId = getCurrentLinkId();
-    if (!linkId || button?.classList.contains("is-loading")) {
-      return;
-    }
+    summarizePost(linkId, getLinkPageTitle() || "AI 总结", button, options, (lines, detail) =>
+      getLinkPageSummaryPayload(linkId, lines, detail));
+  }
 
-    const title = getLinkPageTitle() || "AI 总结";
+  function summarizePost(linkId, title, button, options, buildPayload) {
+    if (!linkId || button?.classList.contains("is-loading")) return;
     if (!options.force && aiSummaryCache.has(linkId)) {
       const cachedSummary = normalizeAiSummaryCacheEntry(aiSummaryCache.get(linkId));
       setAiButtonComplete(button, true);
@@ -13931,7 +13881,7 @@
     setAiButtonLoading(button, true);
     const summaryStartTime = performance.now();
     Promise.all([ensureSummaryContext(linkId), aiSettings.allowEmoji ? loadEmojis() : Promise.resolve(emojiCache)]).then(([{ commentLines, linkDetail }]) => {
-      const payload = getLinkPageSummaryPayload(linkId, commentLines, linkDetail);
+      const payload = buildPayload(commentLines, linkDetail);
       return requestAiChat([
         {
           role: "system",
@@ -13962,7 +13912,7 @@
   // BEGIN src\content\feed-actions.js
 // 信息流点击捕获、行高同步、左侧菜单与快捷屏蔽。
 // 本文件由原入口文件等价拆分而来，请通过 scripts/build-source-bundles.ps1 重新生成入口文件。
-  function bindFeedItemActions(item, linkId) {
+  function bindFeedItemActions(item) {
     if (item.dataset.betterActionsBound === "1") {
       return;
     }
@@ -13973,6 +13923,8 @@
         return;
       }
 
+      const linkId = getLinkIdFromItem(item);
+      if (!linkId) return;
       const fallbackImageWrap = event.target.closest(".better-feed-fallback-image-wrap");
       if (fallbackImageWrap && item.contains(fallbackImageWrap)) {
         event.preventDefault();
@@ -14322,60 +14274,95 @@
     scheduleRowHeightSync(item.closest(`.${ROW_CLASS}`));
   }
 
+  // 同一帖子可能出现在不同列表。移除或复用节点时同时解除旧关联。
+  const feedItemsById = new Map();
+  const indexedFeedIds = new WeakMap();
+
+  function detachFeedItem(item) {
+    const id = indexedFeedIds.get(item);
+    if (!id) return;
+    const items = feedItemsById.get(id);
+    items.delete(item);
+    if (!items.size) feedItemsById.delete(id);
+    indexedFeedIds.delete(item);
+    rowResizeObserver?.unobserve(item);
+    const preview = item.closest(`.${ROW_CLASS}`)?.querySelector(`.${PREVIEW_CLASS}`);
+    if (preview) previewObserver?.unobserve(preview);
+  }
+
+  function forEachFeedItem(linkId, callback) {
+    const items = feedItemsById.get(String(linkId));
+    if (!items) return;
+    for (const item of items) {
+      if (item.isConnected && indexedFeedIds.get(item) === getLinkIdFromItem(item)) callback(item);
+    }
+  }
+
   function updateFeedItemFallbackImages(linkId, detail) {
-    document.querySelectorAll(FEED_ITEM_SELECTOR).forEach((item) => {
-      if (getLinkIdFromItem(item) === String(linkId)) {
-        ensureFeedItemFallbackImages(item, detail);
-      }
-    });
+    forEachFeedItem(linkId, (item) => ensureFeedItemFallbackImages(item, detail));
   }
 
   function enhanceFeedItem(item) {
-    if (item.closest(`.${ROW_CLASS}`)) {
-      ensureFeedItemUserLevel(item);
-      normalizeNativeFeedImageLayout(item);
-      ensureFeedItemFallbackImages(item, commentCache.get(getLinkIdFromItem(item))?.linkDetail);
-      return;
-    }
-
     const linkId = getLinkIdFromItem(item);
+    const previousId = indexedFeedIds.get(item);
+    let row = item.closest(`.${ROW_CLASS}`);
+    if (previousId !== linkId) detachFeedItem(item);
     if (!linkId) {
+      if (previousId && row) {
+        row.querySelector(`.${PREVIEW_CLASS}`)?.remove();
+        row.hidden = false;
+        row.style.display = "";
+      }
       return;
     }
 
-    bindFeedItemActions(item, linkId);
-    ensureAiSummaryButton(item);
+    if (!feedItemsById.has(linkId)) feedItemsById.set(linkId, new Set());
+    feedItemsById.get(linkId).add(item);
+    indexedFeedIds.set(item, linkId);
+    bindFeedItemActions(item);
     ensureFeedItemUserLevel(item);
-    setFeedItemPublishTime(item, commentCache.get(linkId)?.linkCreateAt);
-
-    const searchResultRow = item.parentElement?.classList.contains("search-result__link")
-      ? item.parentElement
-      : null;
-    const row = searchResultRow || document.createElement("div");
-    row.classList.add(ROW_CLASS);
-
-    const preview = document.createElement("aside");
-    preview.className = PREVIEW_CLASS;
-    preview.dataset.linkId = linkId;
-    preview.dataset.commentCount = getCommentCountFromItem(item);
-
-    if (!searchResultRow) {
-      item.parentNode.insertBefore(row, item);
-      row.appendChild(item);
+    const state = commentCache.get(linkId);
+    if (!row) {
+      if (item.parentElement.classList.contains("search-result__link")) {
+        row = item.parentElement;
+      } else {
+        row = document.createElement("div");
+        item.before(row);
+        row.appendChild(item);
+      }
+      row.classList.add(ROW_CLASS);
     }
-    row.appendChild(preview);
+
+    let preview = row.querySelector(`:scope > .${PREVIEW_CLASS}`);
+    if (preview && preview.dataset.linkId !== linkId) {
+      previewObserver?.unobserve(preview);
+      preview.remove();
+      preview = null;
+    }
+    const changed = previousId !== linkId || !preview;
+    if (changed || !item.querySelector(".better-ai-summary-button")) ensureAiSummaryButton(item);
+    if (changed || !item.querySelector(".better-link-publish-time")) setFeedItemPublishTime(item, state?.linkCreateAt);
+    if (changed) observeRowHeight(row, item);
+    if (!preview) {
+      preview = document.createElement("aside");
+      preview.className = PREVIEW_CLASS;
+      preview.dataset.linkId = linkId;
+      preview.dataset.commentCount = getCommentCountFromItem(item);
+      row.appendChild(preview);
+      renderPreview(preview, null);
+      observePreview(preview);
+    } else if (previousId !== linkId) {
+      observePreview(preview);
+    }
+
     applyFeedItemKeywordFilter(row, item);
-    renderPreview(preview, null);
     normalizeNativeFeedImageLayout(item);
-    observeRowHeight(row, item);
-    observePreview(preview);
-    ensureFeedItemFallbackImages(item, commentCache.get(linkId)?.linkDetail);
+    ensureFeedItemFallbackImages(item, state?.linkDetail);
   }
 
   function enhanceFeed() {
-    const items = document.querySelectorAll(FEED_ITEM_SELECTOR);
-    items.forEach(enhanceFeedItem);
-    refreshFeedItemFilters();
+    document.querySelectorAll(FEED_ITEM_SELECTOR).forEach(enhanceFeedItem);
+    refreshTopicEntryFilters();
   }
 
   function refreshFeedItemFilters() {
@@ -14672,10 +14659,11 @@
   function getAiSettingsFormValues(panel) {
     return normalizeAiSettings({
       enabled: panel.querySelector(".better-settings__ai-enabled")?.checked ?? aiSettings.enabled,
-      provider: panel.querySelector(".better-settings__ai-provider")?.value ?? aiSettings.provider,
-      baseUrl: panel.querySelector(".better-settings__ai-base-url")?.value ?? aiSettings.baseUrl,
+      provider: aiSettings.provider,
+      baseUrl: aiSettings.baseUrl,
+      hasApiKey: aiSettings.hasApiKey,
+      connectionRevision: aiSettings.connectionRevision,
       model: panel.querySelector(".better-settings__ai-model")?.value ?? aiSettings.model,
-      apiKey: panel.querySelector(".better-settings__ai-api-key")?.value ?? aiSettings.apiKey,
       allowEmoji: panel.querySelector(".better-settings__ai-allow-emoji")?.checked ?? aiSettings.allowEmoji,
       autoPopup: panel.querySelector(".better-settings__ai-auto-popup")?.checked ?? aiSettings.autoPopup,
       summaryPrompt: panel.querySelector(".better-settings__ai-summary-prompt")?.value ?? aiSettings.summaryPrompt
@@ -14687,7 +14675,7 @@
       settings?.provider || "",
       settings?.baseUrl || "",
       settings?.model || "",
-      settings?.apiKey || ""
+      settings?.connectionRevision || 0
     ].join("\n");
   }
 
@@ -14740,24 +14728,16 @@
 
   function saveAiSettingsFromPanel(panel) {
     const nextSettings = getAiSettingsFormValues(panel);
-    const shouldClearSummaryCache = [
-      "enabled",
-      "provider",
-      "baseUrl",
-      "model",
-      "apiKey",
-      "allowEmoji",
-      "summaryPrompt"
-    ].some((key) => nextSettings[key] !== aiSettings[key]);
+    const shouldClearSummaryCache = summaryConfigChanged(aiSettings, nextSettings);
     aiSettings = nextSettings;
     syncAiConnectionDot("ai", nextSettings);
     if (shouldClearSummaryCache) {
       aiSummaryCache.clear();
+      syncAiSummaryButtons();
     }
     window.dispatchEvent(new CustomEvent(AI_SETTINGS_SAVE_EVENT, {
-      detail: JSON.stringify(nextSettings)
+      detail: JSON.stringify(aiPreferences(nextSettings))
     }));
-    syncAiSummaryButtons();
     const status = panel.querySelector(".better-settings__message");
     if (status) {
       status.textContent = "已保存";
@@ -14788,18 +14768,10 @@
     panel?.querySelectorAll(".better-settings__textarea").forEach(syncAutoHeightTextarea);
   }
 
-  function renderAiProviderOptions() {
-    const options = [
-      [AI_PROVIDERS.OPENAI_COMPATIBLE, "OpenAI Compatible · Chat Completions"],
-      [AI_PROVIDERS.OPENAI_RESPONSES, "OpenAI · Responses"],
-      [AI_PROVIDERS.ANTHROPIC, "Anthropic · Messages"],
-      [AI_PROVIDERS.GEMINI, "Gemini · Generate Content"]
-    ];
-    return options.map(([value, label]) => `
-      <option value="${escapeHtml(value)}"${aiSettings.provider === value ? " selected" : ""}>${escapeHtml(label)}</option>
-    `).join("");
+  function summaryConfigChanged(previous, next) {
+    return ["enabled", "provider", "baseUrl", "model", "connectionRevision", "allowEmoji", "summaryPrompt"]
+      .some((key) => previous[key] !== next[key]);
   }
-
   // END src\content\settings-state.js
   // BEGIN src\content\settings-renderers.js
 // AI 总结设置表单渲染。
@@ -14829,16 +14801,9 @@
               <span class="better-settings__connection-title">接入配置 ${renderAiConnectionDot("ai", aiSettings)}</span>
               <span class="better-settings__collapsible-indicator" aria-hidden="true"></span>
             </summary>
-            <label class="better-settings__field">
-              <span class="better-settings__field-title">服务商类型</span>
-              <select class="better-settings__select better-settings__ai-provider">
-                ${renderAiProviderOptions()}
-              </select>
-            </label>
-            <label class="better-settings__field">
-              <span class="better-settings__field-title">Base URL</span>
-              <input class="better-settings__text-input better-settings__ai-base-url" name="better-xiaoheihe-ai-base-url" type="url" value="${escapeHtml(aiSettings.baseUrl)}" autocomplete="section-better-xiaoheihe-ai username" placeholder="https://api.openai.com/v1">
-            </label>
+            <div class="better-settings__field better-settings__connection-host">
+              <button class="better-settings__text-button better-settings__open-connection" type="button">在扩展选项中打开接入配置 ↗</button>
+            </div>
             <label class="better-settings__field">
               <span class="better-settings__field-title">
                 模型
@@ -14850,18 +14815,9 @@
                 <div class="better-settings__ai-model-menu" role="listbox" hidden></div>
               </div>
             </label>
-            <label class="better-settings__field">
-              <span class="better-settings__field-title">API Key</span>
-              <div class="better-settings__connection-input">
-                <div class="better-settings__secret-input">
-                  <input class="better-settings__text-input better-settings__ai-api-key" name="better-xiaoheihe-ai-api-key" type="password" value="${escapeHtml(aiSettings.apiKey)}" autocomplete="section-better-xiaoheihe-ai current-password" placeholder="sk-...">
-                  <button class="better-settings__secret-toggle" type="button" data-secret-input=".better-settings__ai-api-key" aria-label="显示 API Key" aria-pressed="false">显示</button>
-                </div>
-                <button class="better-settings__primary better-settings__connection-test better-settings__ai-test" type="button">测试连通</button>
-              </div>
-            </label>
             <div class="better-settings__config-actions">
-              <span class="better-settings__message" role="status">${isAiConfigured() ? "已配置" : "请填写 Base URL 和模型"}</span>
+              <span class="better-settings__message" role="status">${isAiConfigured() ? "已配置" : "请拉取或填写模型"}</span>
+              <button class="better-settings__primary better-settings__connection-test better-settings__ai-test" type="button">测试连通</button>
             </div>
           </details>
           <details class="better-settings__collapsible-section better-settings__ai-prompt-section" data-ai-prompt-section${uiState.aiPromptSettingsOpen ? " open" : ""}>
@@ -15086,6 +15042,9 @@
       return;
     }
 
+    // 关键词计数和其他设置同步也会请求重绘，避免销毁正在编辑的接入表单。
+    if (activeSettingsTab === SETTINGS_TABS.AI && panel.querySelector(".is-connection-dirty")) return;
+
     panel.innerHTML = `
       <div class="better-settings__tabs" role="tablist" aria-label="设置分类">
         <button class="better-settings__tab" type="button" role="tab" data-settings-tab="${SETTINGS_TABS.GENERAL}" aria-selected="${activeSettingsTab === SETTINGS_TABS.GENERAL ? "true" : "false"}">通用</button>
@@ -15103,6 +15062,9 @@
     }
     syncSettingsAutoHeightTextareas(panel);
     if (activeSettingsTab === SETTINGS_TABS.AI) {
+      if (!panel.hidden && panel.querySelector("[data-connection-config]")?.open) {
+        window.dispatchEvent(new CustomEvent(AI_CONNECTION_MOUNT_EVENT));
+      }
       syncAiConnectionDot("ai", aiSettings);
       loadCachedAiModelOptions(panel);
     }
@@ -15155,7 +15117,7 @@
     }, 0);
   }
 
-  function requestAiModelList(settings, options = {}) {
+  function requestAiModelList(options = {}) {
     const requestId = `models-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     return new Promise((resolve, reject) => {
       const timeoutId = window.setTimeout(() => {
@@ -15182,7 +15144,6 @@
       window.dispatchEvent(new CustomEvent(AI_MODEL_LIST_REQUEST_EVENT, {
         detail: JSON.stringify({
           id: requestId,
-          settings,
           cacheOnly: options.cacheOnly === true
         })
       }));
@@ -15313,13 +15274,16 @@
       status.style.color = "#8a9299";
     }
 
-    requestAiModelList(settings).then((models) => {
+    const revision = settings.connectionRevision;
+    requestAiModelList().then((models) => {
+      if (revision !== aiSettings.connectionRevision) return;
       fillAiModelOptions(panel, models);
       if (status) {
         status.textContent = models.length ? `已拉取 ${models.length} 个模型` : "未返回可用模型，可手动填写";
         status.style.color = "#0b806f";
       }
     }).catch((error) => {
+      if (revision !== aiSettings.connectionRevision) return;
       if (status) {
         status.textContent = error?.message || "模型列表拉取失败";
         status.style.color = "#d33b4a";
@@ -15332,32 +15296,13 @@
   }
 
   function loadCachedAiModelOptions(panel) {
-    const settings = getAiSettingsFormValues(panel);
-    requestAiModelList(settings, { cacheOnly: true }).then((models) => {
-      fillAiModelOptions(panel, models);
+    const revision = aiSettings.connectionRevision;
+    requestAiModelList({ cacheOnly: true }).then((models) => {
+      if (revision === aiSettings.connectionRevision) fillAiModelOptions(panel, models);
     }).catch(() => {
-      fillAiModelOptions(panel, []);
+      if (revision === aiSettings.connectionRevision) fillAiModelOptions(panel, []);
     });
   }
-
-  function syncAiProviderDefaultBaseUrl(panel) {
-    const providerInput = panel.querySelector(".better-settings__ai-provider");
-    const baseUrlInput = panel.querySelector(".better-settings__ai-base-url");
-    if (!providerInput || !baseUrlInput) {
-      return;
-    }
-
-    const nextProvider = Object.values(AI_PROVIDERS).includes(providerInput.value) ? providerInput.value : DEFAULT_AI_PROVIDER;
-    const defaultBaseUrls = Object.values(AI_PROVIDER_DEFAULT_BASE_URLS);
-    const currentBaseUrl = baseUrlInput.value.replace(/\/+$/, "");
-    if (!currentBaseUrl || defaultBaseUrls.includes(currentBaseUrl)) {
-      baseUrlInput.value = AI_PROVIDER_DEFAULT_BASE_URLS[nextProvider] || "";
-    }
-    fillAiModelOptions(panel, []);
-    saveAiSettingsFromPanel(panel);
-    loadCachedAiModelOptions(panel);
-  }
-
   // END src\content\ai-settings-actions.js
   // BEGIN src\content\settings-mount.js
 // 设置面板挂载、关闭、定位和外部事件绑定。
@@ -15414,12 +15359,6 @@
         return;
       }
 
-      const secretToggleButton = event.target.closest(".better-settings__secret-toggle");
-      if (secretToggleButton && panel.contains(secretToggleButton)) {
-        toggleSecretInputFromPanel(panel, secretToggleButton);
-        return;
-      }
-
       const removeButton = event.target.closest(".better-settings__remove");
       if (removeButton && panel.contains(removeButton)) {
         removeBlockedKeyword(removeButton.dataset.keyword, removeButton.dataset.scope);
@@ -15429,7 +15368,7 @@
       const settingsTab = event.target.closest(".better-settings__tab");
       if (settingsTab && panel.contains(settingsTab)) {
         setActiveSettingsTab(settingsTab.dataset.settingsTab);
-        panel.querySelector(".better-settings__input, .better-settings__ai-base-url")?.focus();
+        panel.querySelector(".better-settings__input, [data-connection-config] summary")?.focus();
         return;
       }
 
@@ -15481,6 +15420,11 @@
         return;
       }
 
+      if (event.target.closest(".better-settings__ai-test, .better-settings__ai-fetch-models")
+          && panel.querySelector(".is-connection-dirty")) {
+        panel.querySelector(".better-settings__connection-host")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const testButton = event.target.closest(".better-settings__ai-test");
       if (testButton && panel.contains(testButton)) {
         testAiSettingsFromPanel(panel, testButton);
@@ -15520,6 +15464,10 @@
       const connectionConfig = event.target.closest("[data-connection-config]");
       if (connectionConfig) {
         setConnectionConfigOpen(connectionConfig.open);
+        if (connectionConfig.open && !panel.hidden) {
+          window.dispatchEvent(new CustomEvent(AI_CONNECTION_MOUNT_EVENT));
+        }
+        repositionSettingsPanelIfOpen();
         return;
       }
       const aiPromptSection = event.target.closest("[data-ai-prompt-section]");
@@ -15555,7 +15503,7 @@
         }
       }
 
-      if (event.target.matches(".better-settings__ai-base-url, .better-settings__ai-model, .better-settings__ai-api-key, .better-settings__ai-summary-prompt")) {
+      if (event.target.matches(".better-settings__ai-model, .better-settings__ai-summary-prompt")) {
         if (event.target.matches(".better-settings__ai-summary-prompt")) {
           syncAutoHeightTextarea(event.target);
           const promptCount = panel.querySelector(".better-settings__ai-prompt-count");
@@ -15587,16 +15535,6 @@
         updateFeedLayoutSetting(isTotalWidth
           ? { totalWidth: event.target.value }
           : { postWidth: event.target.value });
-        return;
-      }
-
-      if (event.target.matches(".better-settings__ai-provider")) {
-        syncAiProviderDefaultBaseUrl(panel);
-        return;
-      }
-
-      if (event.target.matches(".better-settings__ai-base-url")) {
-        loadCachedAiModelOptions(panel);
         return;
       }
 
@@ -15729,7 +15667,7 @@
     button.setAttribute("aria-expanded", "true");
     renderSettingsPanel();
     positionSettingsPanel(panel, button);
-    panel.querySelector(activeSettingsTab === SETTINGS_TABS.AI ? ".better-settings__ai-base-url" : (activeSettingsTab === SETTINGS_TABS.GENERAL ? ".better-settings__layout-total-range" : ".better-settings__input"))?.focus();
+    panel.querySelector(activeSettingsTab === SETTINGS_TABS.AI ? "[data-connection-config] summary" : (activeSettingsTab === SETTINGS_TABS.GENERAL ? ".better-settings__layout-total-range" : ".better-settings__input"))?.focus();
     bindSettingsPanelOutsideClick();
     bindSettingsPanelResizeSync();
   }
@@ -18983,59 +18921,27 @@
 
     let hiddenCount = 0;
 
-    // Iterate over all top-level comment containers
-    document.querySelectorAll('.link-comment__list .link-comment__comment-item').forEach(topLevelItem => {
-      // Reset display style for the top-level item and all its replies before re-evaluating
-      topLevelItem.style.display = '';
-      topLevelItem.querySelectorAll('.comment-children-item').forEach(reply => {
-        reply.style.display = '';
-      });
-
-      // Check the top-level comment itself
-      const topLevelUsernameEl = topLevelItem.querySelector('.info-box__username');
-      const topLevelContentEl = topLevelItem.querySelector('.comment-item__content');
-      const topLevelUsername = topLevelUsernameEl?.textContent?.trim() || '';
-      const topLevelContentText = topLevelContentEl?.textContent?.trim() || '';
-      const topLevelUserLevel = getLevelFromElement(topLevelItem);
-      
-      // A comment is considered "CY" if its content has the 'cy' class or the username contains 'cy'
-      const isTopLevelCy = topLevelContentEl?.classList.contains('cy') || topLevelUsername.toLowerCase().includes('cy');
-      const isTopLevelBlocked = isBlockedByKeyword({ text: topLevelContentText, user: { username: topLevelUsername } });
-      const isTopLevelBlockedByLevel = shouldHideByLevel(topLevelUserLevel, BLOCKED_KEYWORD_SCOPES.COMMENT);
-
-      if ((hideCyComments && isTopLevelCy) || isTopLevelBlocked || isTopLevelBlockedByLevel) {
-        topLevelItem.style.display = 'none';
-        hiddenCount++; // Count the hidden top-level comment
-      } else {
-        // If top-level is not hidden, check its replies individually
-        topLevelItem.querySelectorAll('.comment-children-item').forEach(replyItem => {
-          const replyUsernameEl = replyItem.querySelector('.children-item__comment-creator');
-          const replyContentEl = replyItem.querySelector('.children-item__comment-content');
-          const replyUsername = replyUsernameEl?.textContent?.trim() || '';
-          const replyContentText = replyContentEl?.textContent?.trim() || '';
-          const replyUserLevel = getLevelFromElement(replyItem);
-
-          const isReplyCy = replyContentEl?.classList.contains('cy') || replyUsername.toLowerCase().includes('cy');
-          const isReplyBlocked = isBlockedByKeyword({ text: replyContentText, user: { username: replyUsername } });
-          const isReplyBlockedByLevel = shouldHideByLevel(replyUserLevel, BLOCKED_KEYWORD_SCOPES.COMMENT);
-
-          if ((hideCyComments && isReplyCy) || isReplyBlocked || isReplyBlockedByLevel) {
-            replyItem.style.display = 'none';
-            hiddenCount++; // Count each hidden reply
-          }
-        });
-      }
-    });
-
-    return hiddenCount;
-  }
-
-  function getLinkPageCommentOriginalIndex(item) {
-    if (!item.dataset.betterOriginalIndex) {
-      const siblings = Array.from(item.parentElement?.querySelectorAll('.link-comment__comment-item') || []);
-      item.dataset.betterOriginalIndex = String(Math.max(0, siblings.indexOf(item)));
+    function applyFilter(item, authorSelector, contentSelector) {
+      const username = item.querySelector(authorSelector)?.textContent?.trim() || "";
+      const content = item.querySelector(contentSelector);
+      const text = content?.textContent?.trim() || "";
+      const isCy = content?.classList.contains("cy") || username.toLowerCase().includes("cy");
+      const blocked = isBlockedByKeyword({ text, user: { username } });
+      const hidden = (hideCyComments && isCy) || blocked ||
+        shouldHideByLevel(getLevelFromElement(item), BLOCKED_KEYWORD_SCOPES.COMMENT);
+      const display = hidden ? "none" : "";
+      if (item.style.display !== display) item.style.display = display;
+      if (hidden) hiddenCount++;
+      return hidden;
     }
-    return Number.parseInt(item.dataset.betterOriginalIndex, 10) || 0;
+
+    document.querySelectorAll(".link-comment__list .link-comment__comment-item").forEach((item) => {
+      if (applyFilter(item, ".info-box__username", ".comment-item__content")) return;
+      item.querySelectorAll(".comment-children-item").forEach((reply) => {
+        applyFilter(reply, ".children-item__comment-creator", ".children-item__comment-content");
+      });
+    });
+    return hiddenCount;
   }
 
   function normalizeLinkPageCommentTimestamp(value) {
@@ -19119,21 +19025,8 @@
       || /作者/.test(item.querySelector('.info-box__username')?.parentElement?.textContent || '');
   }
 
-  function compareLinkPageCommentItems(left, right, sortNow) {
-    if (commentPreviewSort === COMMENT_PREVIEW_SORTS.NEWEST) {
-      const timeDiff = getLinkPageCommentCreateTime(right, sortNow) - getLinkPageCommentCreateTime(left, sortNow);
-      return timeDiff || getLinkPageCommentOriginalIndex(left) - getLinkPageCommentOriginalIndex(right);
-    }
-    if (commentPreviewSort === COMMENT_PREVIEW_SORTS.AUTHOR) {
-      const ownerDiff = Number(isLinkPageOwnerComment(right)) - Number(isLinkPageOwnerComment(left));
-      return ownerDiff || getLinkPageCommentOriginalIndex(left) - getLinkPageCommentOriginalIndex(right);
-    }
-    return getLinkPageCommentOriginalIndex(left) - getLinkPageCommentOriginalIndex(right);
-  }
-
   function sortLinkPageComments() {
     const items = Array.from(document.querySelectorAll('.link-comment__list > .link-comment__comment-item'));
-    items.forEach(getLinkPageCommentOriginalIndex);
 
     if (commentPreviewSort === COMMENT_PREVIEW_SORTS.DEFAULT) {
       items.forEach((item) => {
@@ -19144,8 +19037,15 @@
       return;
     }
 
+    // 仅修改 CSS order，稳定排序在时间或作者相同时保留 DOM 顺序。
     const sortNow = Date.now();
-    [...items].sort((left, right) => compareLinkPageCommentItems(left, right, sortNow)).forEach((item, index) => {
+    const ranked = items.map((item) => ({
+      item,
+      rank: commentPreviewSort === COMMENT_PREVIEW_SORTS.NEWEST
+        ? getLinkPageCommentCreateTime(item, sortNow)
+        : Number(isLinkPageOwnerComment(item))
+    }));
+    ranked.sort((a, b) => b.rank - a.rank).forEach(({ item }, index) => {
       const nextOrder = String(index + 1);
       if (item.style.order !== nextOrder) {
         item.style.order = nextOrder;
@@ -19172,7 +19072,8 @@
 
     const countSpan = document.querySelector('.link-comment .better-comment-preview__filtered-count');
     if (countSpan) {
-      countSpan.textContent = hiddenCount > 0 ? `${hiddenCount}` : '';
+      const text = hiddenCount > 0 ? String(hiddenCount) : '';
+      if (countSpan.textContent !== text) countSpan.textContent = text;
       countSpan.title = `已屏蔽 ${hiddenCount} 条评论`;
     }
   }
@@ -19506,8 +19407,13 @@
     });
   }
 
+  let observeCommentText;
+  let routeRefreshTimer;
+
   function handlePage() {
-    const currentLinkPagePath = isLinkPage()
+    observeCommentText?.();
+    const linkPage = isLinkPage();
+    const currentLinkPagePath = linkPage
       ? `${window.location.pathname}${window.location.search}${window.location.hash}`
       : "";
     const isNewLinkPage = Boolean(currentLinkPagePath)
@@ -19541,12 +19447,12 @@
     ensureLinkPageToolbar();
 
     document.documentElement.classList.add(HOME_LAYOUT_CLASS);
-    document.documentElement.classList.toggle(LINK_DETAIL_LAYOUT_CLASS, isLinkPage());
+    document.documentElement.classList.toggle(LINK_DETAIL_LAYOUT_CLASS, linkPage);
     applyFeedLayoutSettings();
     moveLeftMenuToTop();
     moveSearchHotListToLeftSidebar();
     removeRightContent();
-    if (isLinkPage()) {
+    if (linkPage) {
       if (isNewLinkPage) {
         removeLinkPageRelatedContent();
       }
@@ -19578,15 +19484,15 @@
     scheduled = true;
     window.requestAnimationFrame(() => {
       scheduled = false;
-      handlingPage = true;
+      pendingFeedItems.clear();
       handlePage();
-      handlingPage = false;
     });
   }
 
   function scheduleHandlePageAfterRoute() {
-    window.setTimeout(scheduleHandlePage, 0);
-    window.setTimeout(scheduleHandlePage, 120);
+    scheduleHandlePage();
+    window.clearTimeout(routeRefreshTimer);
+    routeRefreshTimer = window.setTimeout(scheduleHandlePage, 120);
   }
 
   function scheduleLinkPageFilterRefresh() {
@@ -19597,12 +19503,17 @@
     if (linkPageFilterRefreshTimer) {
       window.clearTimeout(linkPageFilterRefreshTimer);
     }
-    window.requestAnimationFrame(() => {
-      moveLinkPageRelatedContent();
-      updateLinkPageFilterControls();
-    });
+    if (!linkFilterFrame) {
+      linkFilterFrame = window.requestAnimationFrame(() => {
+        linkFilterFrame = 0;
+        if (!isLinkPage()) return;
+        moveLinkPageRelatedContent();
+        updateLinkPageFilterControls();
+      });
+    }
     linkPageFilterRefreshTimer = window.setTimeout(() => {
       linkPageFilterRefreshTimer = null;
+      if (!isLinkPage()) return;
       moveLinkPageRelatedContent();
       ensureLinkPageFilterControls();
       updateLinkPageFilterControls();
@@ -19618,7 +19529,7 @@
     const target = mutation.target?.nodeType === Node.ELEMENT_NODE
       ? mutation.target
       : mutation.target?.parentElement;
-    return mutationNodeMatches(target, selector);
+    return target?.matches(selector);
   }
 
   function shouldRefreshLinkPageForMutations(mutations) {
@@ -19657,64 +19568,92 @@
     });
   }
 
-  function shouldRefreshHeaderChromeForMutations(mutations) {
-    const headerChromeSelector = [
-      ".hb-view-header .message-center__btn",
-      ".nav-actions .publish-btn",
-      ".nav .nav-links"
-    ].join(", ");
+  const pendingFeedItems = new Set();
+  let feedFrame = 0;
+  let linkFilterFrame = 0;
+  const pageMountSelector = [
+    ".hb-view-header .message-center__btn", ".nav-actions .publish-btn", ".nav .nav-links",
+    ".link-comment", ".hb-bbs-home", ".bbs-home__content-list", ".hb-website__container", ".hb-view-catalog__button"
+  ].join(", ");
 
-    return mutations.some((mutation) => {
-      if (mutationTargetMatches(mutation, headerChromeSelector)) {
-        return true;
+  function collectFeedChanges(mutations) {
+    for (const mutation of mutations) {
+      const target = mutation.target;
+      if (mutation.type === "attributes") {
+        if (indexedFeedIds.has(target) || target.matches(FEED_ITEM_SELECTOR)) pendingFeedItems.add(target);
+        continue;
       }
+      // 视频、等级和图片可能比外层链接晚挂载。
+      const owner = target.closest?.(FEED_ITEM_SELECTOR);
+      if (owner) {
+        if (!target.closest(".better-ai-summary-button, .better-link-publish-time, .better-feed-fallback-images")) {
+          pendingFeedItems.add(owner);
+        }
+        continue;
+      }
+      if (target.closest?.(`.${PREVIEW_CLASS}`)) continue;
+      for (const node of mutation.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if (node.matches(FEED_ITEM_SELECTOR)) {
+          if (!indexedFeedIds.has(node) || !node.closest(`.${ROW_CLASS}`)) pendingFeedItems.add(node);
+          continue;
+        }
+        if (node.matches(`.${PREVIEW_CLASS}`)) continue;
+        if (mutationNodeMatches(node, pageMountSelector)) scheduleHandlePage();
+        node.querySelectorAll(FEED_ITEM_SELECTOR).forEach((item) => {
+          if (!indexedFeedIds.has(item) || !item.closest(`.${ROW_CLASS}`)) pendingFeedItems.add(item);
+        });
+      }
+    }
 
-      const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
-      return changedNodes.some((node) => mutationNodeMatches(node, headerChromeSelector));
-    });
-  }
-
-  function shouldRefreshHomePageForMutations(mutations) {
-    const homeStructureSelector = [
-      FEED_ITEM_SELECTOR,
-      `.${ROW_CLASS}`,
-      ".hb-bbs-home",
-      ".bbs-home__content-list",
-      ".bbs-home__content-item",
-      ".bbs-content__video_wrapper"
-    ].join(", ");
-
-    return mutations.some((mutation) => {
-      const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
-      return changedNodes.some((node) => mutationNodeMatches(node, homeStructureSelector));
+    if (feedFrame || !pendingFeedItems.size) return;
+    feedFrame = window.requestAnimationFrame(() => {
+      feedFrame = 0;
+      const items = [...pendingFeedItems];
+      pendingFeedItems.clear();
+      if (!isEnhancedPage() || isLinkPage()) return;
+      for (const item of items) if (item.isConnected) enhanceFeedItem(item);
     });
   }
 
   function observePage() {
     const observer = new MutationObserver((mutations) => {
-      if (handlingPage) {
-        return;
+      // Vue 移动现有节点时它仍在文档内，不能解除其索引。
+      const previousSize = feedItemsById.size;
+      for (const mutation of mutations) {
+        if (mutation.target.closest?.(`.${PREVIEW_CLASS}`)) continue;
+        for (const node of mutation.removedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE || node.isConnected) continue;
+          if (indexedFeedIds.has(node)) detachFeedItem(node);
+          if (feedItemsById.size && node.childElementCount) {
+            node.querySelectorAll(FEED_ITEM_SELECTOR).forEach(detachFeedItem);
+          }
+        }
       }
+      if (previousSize !== feedItemsById.size) {
+        commentCache.trim();
+        aiSummaryCache.trim();
+      }
+      if (!isEnhancedPage()) return;
       if (isLinkPage()) {
-        if (shouldRefreshHeaderChromeForMutations(mutations)) {
+        if (mutations.some((m) => Array.from(m.addedNodes).some((node) => mutationNodeMatches(node, pageMountSelector)))) {
           scheduleHandlePage();
         }
-        if (shouldRefreshLinkPageForMutations(mutations)) {
-          scheduleLinkPageFilterRefresh();
-        }
-        return;
-      }
-
-      if (shouldRefreshHomePageForMutations(mutations)) {
-        scheduleHandlePage();
-        scheduleLinkPageFilterRefresh();
+        if (shouldRefreshLinkPageForMutations(mutations)) scheduleLinkPageFilterRefresh();
+      } else {
+        collectFeedChanges(mutations);
       }
     });
     observer.observe(document.documentElement, {
-      childList: true,
-      characterData: true,
-      subtree: true
+      childList: true, subtree: true, attributeFilter: ["href"]
     });
+    // 只有详情评论需要监听纯文本变化。
+    const textObserver = new MutationObserver(scheduleLinkPageFilterRefresh);
+    return () => {
+      textObserver.disconnect();
+      const comments = isLinkPage() && document.querySelector(".link-comment");
+      if (comments) textObserver.observe(comments, { characterData: true, subtree: true });
+    };
   }
 
   function installRouteHooks() {
@@ -19788,45 +19727,23 @@
       }
     });
 
+    const syncByKey = new Map([
+      [HIDE_CY_COMMENTS_STORAGE_KEY, syncHideCyCommentsState],
+      [BLOCKED_KEYWORDS_STORAGE_KEY, syncBlockedKeywordsState],
+      [LEVEL_FILTERS_STORAGE_KEY, syncLevelFiltersState],
+      [COMMENT_PREVIEW_SORT_STORAGE_KEY, syncCommentPreviewSortState],
+      [VIDEO_POSTS_BLOCKED_STORAGE_KEY, syncVideoPostsBlockedState],
+      [UI_STATE_STORAGE_KEY, syncUiState],
+      [COMMENT_EMOJI_USAGE_STORAGE_KEY, syncEmojiUsageStats],
+      [FEED_LAYOUT_SETTINGS_STORAGE_KEY, syncFeedLayoutSettings],
+      [HOT_SEARCH_DISABLED_STORAGE_KEY, syncHotSearchDisabledState],
+      [SIMILAR_CONTENT_DISABLED_STORAGE_KEY, syncSimilarContentDisabledState],
+      [RECOMMENDED_COMMUNITIES_DISABLED_STORAGE_KEY, syncRecommendedCommunitiesDisabledState],
+      [BROWSE_HISTORY_STORAGE_KEY, syncBrowseHistoryState]
+    ]);
     window.addEventListener(LOCAL_SETTINGS_CHANGED_EVENT, (event) => {
-      const detail = parseEventDetail(event.detail);
-      const values = detail.values || {};
-      if (Object.prototype.hasOwnProperty.call(values, HIDE_CY_COMMENTS_STORAGE_KEY)) {
-        syncHideCyCommentsState(values[HIDE_CY_COMMENTS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, BLOCKED_KEYWORDS_STORAGE_KEY)) {
-        syncBlockedKeywordsState(values[BLOCKED_KEYWORDS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, LEVEL_FILTERS_STORAGE_KEY)) {
-        syncLevelFiltersState(values[LEVEL_FILTERS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, COMMENT_PREVIEW_SORT_STORAGE_KEY)) {
-        syncCommentPreviewSortState(values[COMMENT_PREVIEW_SORT_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, VIDEO_POSTS_BLOCKED_STORAGE_KEY)) {
-        syncVideoPostsBlockedState(values[VIDEO_POSTS_BLOCKED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, UI_STATE_STORAGE_KEY)) {
-        syncUiState(values[UI_STATE_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, COMMENT_EMOJI_USAGE_STORAGE_KEY)) {
-        syncEmojiUsageStats(values[COMMENT_EMOJI_USAGE_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, FEED_LAYOUT_SETTINGS_STORAGE_KEY)) {
-        syncFeedLayoutSettings(values[FEED_LAYOUT_SETTINGS_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, HOT_SEARCH_DISABLED_STORAGE_KEY)) {
-        syncHotSearchDisabledState(values[HOT_SEARCH_DISABLED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, SIMILAR_CONTENT_DISABLED_STORAGE_KEY)) {
-        syncSimilarContentDisabledState(values[SIMILAR_CONTENT_DISABLED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, RECOMMENDED_COMMUNITIES_DISABLED_STORAGE_KEY)) {
-        syncRecommendedCommunitiesDisabledState(values[RECOMMENDED_COMMUNITIES_DISABLED_STORAGE_KEY]);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, BROWSE_HISTORY_STORAGE_KEY)) {
-        syncBrowseHistoryState(values[BROWSE_HISTORY_STORAGE_KEY]);
-      }
+      const { values } = parseEventDetail(event.detail);
+      for (const [key, value] of Object.entries(values || {})) syncByKey.get(key)?.(value);
     });
   }
 
@@ -19960,44 +19877,32 @@
 
   function installAiSettingsSync() {
     window.addEventListener(OPEN_PAGE_SETTINGS_EVENT, handleOpenPageSettings);
+    window.addEventListener(AI_CONNECTION_RESIZE_EVENT, repositionSettingsPanelIfOpen);
     window.addEventListener(AI_SETTINGS_EVENT, (event) => {
-      let settingsDetail = {};
-      try {
-        settingsDetail = typeof event.detail === "string" ? JSON.parse(event.detail) : (event.detail || {});
-      } catch {
-        settingsDetail = {};
-      }
-      const previousSummaryConfigKey = JSON.stringify({
-        enabled: aiSettings.enabled,
-        provider: aiSettings.provider,
-        baseUrl: aiSettings.baseUrl,
-        model: aiSettings.model,
-        apiKey: aiSettings.apiKey,
-        allowEmoji: aiSettings.allowEmoji,
-        summaryPrompt: aiSettings.summaryPrompt
-      });
-      aiSettings = normalizeAiSettings(settingsDetail);
-      const nextSummaryConfigKey = JSON.stringify({
-        enabled: aiSettings.enabled,
-        provider: aiSettings.provider,
-        baseUrl: aiSettings.baseUrl,
-        model: aiSettings.model,
-        apiKey: aiSettings.apiKey,
-        allowEmoji: aiSettings.allowEmoji,
-        summaryPrompt: aiSettings.summaryPrompt
-      });
-      if (nextSummaryConfigKey !== previousSummaryConfigKey) {
-        aiSummaryCache.clear();
-      }
+      const previous = aiSettings;
+      aiSettings = normalizeAiSettings(parseEventDetail(event.detail));
+      const connectionChanged = previous.connectionRevision !== aiSettings.connectionRevision;
+      const changed = summaryConfigChanged(previous, aiSettings);
+      // 保存偏好的回执无需重建面板，否则会销毁表单及正在显示的模型请求结果。
+      if (!changed && previous.autoPopup === aiSettings.autoPopup) return;
+      if (changed) aiSummaryCache.clear();
       const settingsPanel = document.querySelector(`.${SETTINGS_PANEL_CLASS}`);
       const isEditingAiSettings = activeSettingsTab === SETTINGS_TABS.AI
         && settingsPanel
         && !settingsPanel.hidden
         && settingsPanel.contains(document.activeElement);
-      if (!isEditingAiSettings) {
+      if (connectionChanged && settingsPanel?.querySelector(".better-settings__connection-host")) {
+        // 保存后仅更新模型和状态，保留 iframe 内的反馈与面板滚动位置。
+        syncAiConnectionDot("ai", aiSettings);
+        fillAiModelOptions(settingsPanel, []);
+        loadCachedAiModelOptions(settingsPanel);
+        const status = settingsPanel.querySelector(".better-settings__message");
+        status.textContent = aiSettings.model ? "可测试连通" : "请拉取或填写模型";
+        status.style.color = "";
+      } else if (!isEditingAiSettings) {
         renderSettingsPanel();
       }
-      syncAiSummaryButtons();
+      if (changed) syncAiSummaryButtons();
     });
     window.addEventListener(AI_CHAT_RESPONSE_EVENT, handleAiChatResponse);
     window.dispatchEvent(new CustomEvent(AI_SETTINGS_REQUEST_EVENT));
@@ -20018,7 +19923,7 @@
     await loadLocalSettingsState();
     installAiSettingsSync();
     scheduleHandlePage();
-    observePage();
+    observeCommentText = observePage();
     installRouteHooks();
   }
 

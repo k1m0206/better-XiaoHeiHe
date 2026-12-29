@@ -6,6 +6,7 @@
   const COMMENT_PREVIEW_SORT_STORAGE_KEY = "better-xiaoheihe-comment-preview-sort";
   const VIDEO_POSTS_BLOCKED_STORAGE_KEY = "better-xiaoheihe-video-posts-blocked";
   const AI_SETTINGS_STORAGE_KEY = "better-xiaoheihe-ai-settings";
+  const AI_PREFERENCES_STORAGE_KEY = "better-xiaoheihe-ai-preferences";
   const AI_MODEL_CACHE_STORAGE_KEY = "better-xiaoheihe-ai-model-cache";
   const UI_STATE_STORAGE_KEY = "better-xiaoheihe-ui-state";
   const COMMENT_EMOJI_USAGE_STORAGE_KEY = "better-xiaoheihe-comment-emoji-usage";
@@ -31,11 +32,16 @@
     BROWSE_HISTORY_STORAGE_KEY
   ];
 
+  const LOCAL_SETTINGS_READY_EVENT = "better-xiaoheihe-local-settings-ready";
   const LOCAL_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-local-settings-request";
   const LOCAL_SETTINGS_RESPONSE_EVENT = "better-xiaoheihe-local-settings-response";
   const LOCAL_SETTINGS_SAVE_EVENT = "better-xiaoheihe-local-settings-save";
   const LOCAL_SETTINGS_CHANGED_EVENT = "better-xiaoheihe-local-settings-changed";
   const OPEN_PAGE_SETTINGS_EVENT = "better-xiaoheihe-open-page-settings";
+  const AI_CONNECTION_MOUNT_EVENT = "better-xiaoheihe-connection-mount";
+  const AI_CONNECTION_RESIZE_EVENT = "better-xiaoheihe-connection-resize";
+  const AI_CONNECTION_INIT = "better-xiaoheihe-connection-init";
+  const AI_CONNECTION_FRAME_STATE = "better-xiaoheihe-connection-frame-state";
   const AI_SETTINGS_EVENT = "better-xiaoheihe-ai-settings";
   const AI_SETTINGS_REQUEST_EVENT = "better-xiaoheihe-ai-settings-request";
   const AI_SETTINGS_SAVE_EVENT = "better-xiaoheihe-ai-settings-save";

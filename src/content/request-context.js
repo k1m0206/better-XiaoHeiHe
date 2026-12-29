@@ -7,18 +7,7 @@
       ?.slice(name.length + 1) || "";
   }
 
-  function getSanitizedCookieHeader() {
-    return document.cookie
-      .split(";")
-      .map((item) => item.trim())
-      .filter((item) => {
-        const name = item.split("=")[0]?.trim();
-        return name && !IDENTITY_COOKIE_NAMES.includes(name);
-      })
-      .join("; ");
-  }
-
-  function requestSanitizedCookieRuleChange(action, id, cookieHeader = "", timeout = 5000) {
+  function requestSanitizedCookieRuleChange(action, id, timeout = 5000) {
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         window.removeEventListener(SANITIZED_COOKIE_RULE_RESPONSE_EVENT, handleResponse);
@@ -40,8 +29,7 @@
       window.dispatchEvent(new CustomEvent(SANITIZED_COOKIE_RULE_REQUEST_EVENT, {
         detail: stringifyEventDetail({
           id,
-          action,
-          cookieHeader
+          action
         })
       }));
     });
@@ -49,10 +37,10 @@
 
   function runWithSanitizedCommentCookie(task) {
     const id = `better-comment-cookie-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const cookieHeader = getSanitizedCookieHeader();
-    return requestSanitizedCookieRuleChange("activate", id, cookieHeader)
+    return requestSanitizedCookieRuleChange("activate", id)
       .then((result) => {
         if (!result.ok) {
+          void requestSanitizedCookieRuleChange("release", id);
           throw new Error(result.error || "请求头规则处理失败");
         }
 
