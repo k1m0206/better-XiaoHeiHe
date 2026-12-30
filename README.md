@@ -1,217 +1,123 @@
 # 更好的小黑盒
 
-用于优化小黑盒网页社区浏览体验的浏览器扩展，主要增强信息流、评论预览、顶部导航、内容过滤和 AI 总结。
+在小黑盒网页版，**左边看帖子，右边看评论**。刷信息流时就能展开楼中楼、点赞和回复，评论再多也只在右侧滚动。日常浏览无需配置 AI。
 
-[下载最新版本](https://github.com/k1m0206/better-XiaoHeiHe/releases/latest) · [查看更新日志](CHANGELOG.md)
+**[下载 Chrome / Edge 版](https://github.com/k1m0206/better-XiaoHeiHe/releases/latest/download/better-XiaoHeiHe.zip)** · [Firefox 下载与安装](#firefox) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/k1m0206/better-XiaoHeiHe/issues)
 
-## 主要功能
+![收藏页双栏布局示例，左侧是帖子和取消收藏按钮，右侧可切换评论排序、屏蔽 CY 和回复评论](doc/images/feed-preview.png)
 
-### 信息流与详情页
+*图中为示例帖子和评论。默认帖子占 60%，评论区占 40%，可在「设置 → 通用」中调整。*
 
-- 在社区首页、话题页、个人主页、收藏页和搜索页的信息流右侧展示评论预览。
-- 在站内收藏页或顶部收藏弹层，点击帖子右上角带减号的书签即可取消收藏。操作失败时保留帖子并提示原因。
-- 可在通用设置中统一调整信息流和帖子详情页“帖子 + 评论区”的浏览器宽度占比，以及帖子与评论区的内部宽度比例。
-- 评论预览高度跟随帖子内容，评论较多时在预览区域内滚动，不额外撑高信息流。
-- 帖子底部显示发布时间，并支持直接点赞帖子。
-- 支持评论图片、楼中楼回复、用户等级、作者标识、发布时间、IP 属地和点赞数展示。
-- 支持在评论预览中直接发布主评论、回复评论、插入小黑盒表情以及点赞评论。
-- 评论支持“默认”“最新”“作者优先”三种排序方式。
-- 帖子详情页使用左右分栏布局，并在右侧提供评论排序和“屏蔽 CY”工具栏。
-- 帖子图片支持大图预览、多图切换、滚轮缩放和放大后拖动查看。
-- 帖子详情页把“返回”“AI 总结”“复制链接”三个操作移到顶部搜索框左侧，页面内不再保留重复入口。
+## 安装与升级
 
-### 顶部导航
+### Chrome / Edge
 
-- 全站隐藏导航栏的「下载 APP」和「下载 PC 版」，保留发布与用户菜单。
-- 提供全局搜索框，并读取 `website:bbs-search-history` 展示搜索历史。
-- 搜索框支持历史筛选、点击历史项搜索，以及保存新搜索关键词。
-- 提供回复消息和点赞消息入口，支持分页加载。
-- 顶部收藏弹层自动加载前五页（最多 100 条），支持搜索、继续下滑加载和直接取消收藏。可从弹层跳转到站内收藏页。
-- 提供浏览历史入口，按最近浏览时间倒序展示打开过的帖子；历史只保存在本地，可一键清空。
-- 从浏览历史和收藏列表打开的帖子使用新标签页，不替换当前页面。
-- 将“小黑盒加速器”“黑盒语音”“黑盒工坊”“开放平台”“加入我们”收纳到“更多”二级菜单。
-- 将社区左侧目录折叠到顶部菜单，点击页面其他区域可关闭。
-- 点击扩展图标会打开小黑盒社区首页。
+1. 下载上方的 **`better-XiaoHeiHe.zip`**，解压到一个准备长期保留的文件夹。
+2. 打开 `chrome://extensions/` 或 `edge://extensions/`，开启「开发者模式」。
+3. 点击「加载已解压的扩展程序」，选择**直接包含 `manifest.json` 的文件夹**。
+4. 点击浏览器工具栏中的扩展图标，打开[小黑盒社区](https://www.xiaoheihe.cn/app/bbs/home)。如果页面已经打开，刷新一次即可。
 
-### 热搜
+**升级时**，用新版解压文件更新原目录，在扩展管理页点击「重新加载」，再刷新小黑盒页面。
 
-- 社区首页和搜索页左侧提供悬浮的黑盒热搜入口。
-- 支持展开、收回、榜单切换和点击外部关闭。
-- 原生热搜不可用时，会通过搜索欢迎页接口加载备用热搜数据。
-- 热搜展开页底部和通用设置均可永久关闭热搜，并可从通用设置恢复显示。
+### Firefox
 
-### 内容过滤
+1. 在[最新版本的 Assets](https://github.com/k1m0206/better-XiaoHeiHe/releases/latest) 中下载文件名带有 `firefox` 的 **ZIP** 并解压。
+2. 打开 `about:debugging#/runtime/this-firefox`，点击「临时载入附加组件」，选择解压目录中的 `manifest.json`。如果无法选中，可选择 `src/content.js`。
+3. 刷新小黑盒页面。重启 Firefox 后需重新临时载入。
 
-- 支持分别管理帖子和评论屏蔽关键词。
-- 帖子关键词可匹配标题、正文、分区、话题和话题入口。
-- 支持单独屏蔽视频帖子。
-- 支持按用户等级过滤评论。
-- 支持屏蔽插眼/CY 评论。
-- 支持在分区或话题标签上右键，快速添加帖子屏蔽关键词。
-- 本地记录每个屏蔽关键词的生效次数。
+发布页中的 `.xpi` 未经 Mozilla 签名，仅供调试。遇到签名提示时，请按上面的 ZIP 方式加载。详见 [Firefox 适配指南](FIREFOX_ADAPTATION.md)。
 
-### AI 总结
+## 常用操作
 
-- 信息流帖子和帖子详情页均可使用 AI 总结。
-- 支持继续追问、重新总结、表情渲染和耗时展示。
-- 支持以下接口类型：
-  - OpenAI Compatible
-  - OpenAI Responses
-  - Anthropic
-  - Gemini
-- 在「设置 → AI 总结 → 接入配置」中填写服务商、Base URL 和 API Key，点击「保存配置」，然后在同一面板中拉取或填写模型并测试连通。内嵌表单无法加载时，可从扩展选项页配置。
-- 已有配置可直接沿用。密钥留空会保留原值，勾选清除后保存可删除密钥。更换服务地址时需要重新填写密钥或明确清除。
+评论预览支持社区首页、话题页、个人主页、收藏页和搜索结果页。帖子详情页也采用双栏布局。要调整显示方式，点击**小黑盒网页顶部的齿轮**。
 
-## 支持页面
+| 想做什么 | 在哪里操作 |
+| --- | --- |
+| 给评论区多留点空间 | 在「设置 → 通用」里，把「帖子 / 评论区宽度占比」往左拖。想让两栏一起变宽，调大「帖子 + 评论区总宽度」。 |
+| 按时间排序或先看作者发言 | 在评论区顶部切换「默认」「最新」「作者优先」。 |
+| 参与讨论 | 点击评论可回复，点击底部的「评论」可发主评论。支持小黑盒表情，也可以直接给帖子和评论点赞。 |
+| 过滤不想看的内容 | 在「设置 → 屏蔽」中分别设置帖子和评论的关键词、用户等级。帖子可单独屏蔽视频，评论区可直接开启「屏蔽 CY」。 |
+| 快速屏蔽分区或话题 | 右键点击分区或话题标签，添加到帖子屏蔽词。可在设置中查看每个关键词的命中次数。 |
+| 查看大图 | 点击帖子图片，支持切换多图、滚轮缩放和放大后拖动。 |
+| 找回刚刚看过的帖子 | 点击顶部的浏览历史。只记录打开过的帖子详情，本地最多保存 200 条，弹窗展示最近 50 条，可清空。 |
+| 关闭热搜或推荐 | 在「设置 → 通用」中分别切换「黑盒热搜」「相似内容」和「为你推荐」。 |
 
-扩展匹配 `https://xiaoheihe.cn/*` 和 `https://www.xiaoheihe.cn/*`。隐藏下载入口适用于全站，社区布局和评论预览适用于以下路径及其子路径。
+详情页的「返回」「AI 总结」「复制链接」位于顶部搜索框左侧。顶部导航还提供站内搜索、搜索历史、回复和点赞消息。社区目录收进顶部菜单，部分站点链接收进「更多」。全站隐藏「下载 APP」和「下载 PC 版」，保留发布和用户菜单。
 
-```text
-https://www.xiaoheihe.cn/app/bbs
-https://www.xiaoheihe.cn/app/topic/link
-https://www.xiaoheihe.cn/app/user/profile
-https://www.xiaoheihe.cn/app/user/favour
-https://www.xiaoheihe.cn/app/search
-```
+### 搜索与取消收藏
 
-## 安装调试
+点击网页顶部的书签打开收藏弹窗。从收藏或浏览历史进入帖子时，浏览器会新开标签页，原列表仍保留在当前页。
 
-1. 打开 Chrome 或 Edge 的扩展管理页面。
-2. 开启“开发者模式”。
-3. 点击“加载解压缩的扩展程序”。
-4. 选择本项目根目录。
-5. 打开小黑盒社区页面进行测试。
+- **搜索范围**　首次打开会加载前 5 页，最多 100 条。下滑或搜索时会继续加载，最多覆盖最近 **240 条**收藏。更早的帖子请到[站内收藏页](https://www.xiaoheihe.cn/app/user/favour/content)查看。
+- **组合搜索**　输入 `桌面 显示器`，可以找到标题含「桌面」、摘要含「显示器」的帖子。关键词用空格分隔，必须全部匹配，可分布在标题、摘要、作者和话题中。按 `Esc` 清空搜索。
+- **取消收藏**　在收藏弹窗或站内收藏页点击帖子右上角**带减号的书签**，会直接取消当前账号对该帖的收藏。成功后，同一标签页的两个入口会同步更新。若提示超时，请刷新确认结果。
 
-修改代码后，需要在扩展管理页面重新加载扩展，并刷新小黑盒页面。
+### AI 总结（可选）
 
-## 开发说明
+1. 打开「设置 → AI 总结 → 接入配置」，选择 OpenAI 兼容接口、OpenAI Responses、Anthropic 或 Gemini。
+2. 填写服务商的 Base URL 和 API Key，点击「保存配置」。然后在同一面板点击「拉取模型」或手动填写模型名，再点击「测试连通」。
+3. 点击帖子上的「AI」或详情页顶部的「AI 总结」。生成后可以继续追问或重新总结。
 
-### 模块与入口
+<details>
+<summary>接入配置无法加载、换服务商或测试失败怎么办？</summary>
 
-以下文件是生成后的扩展入口，不应直接修改：
+- 内嵌表单无法加载时，点击「在扩展选项中打开接入配置」，或从浏览器扩展管理页打开扩展选项。
+- 沿用原地址时，密钥留空会保留原值。更换地址时，请重新填写密钥或勾选「清除已保存的密钥」后保存。
+- AI 请求不会自动跟随重定向。如果接口依赖跳转，请将 Base URL 改为跳转后的最终地址。
 
-```text
-src/content.js
-src/background.js
-src/ai-bridge.js
-```
+</details>
 
-日常开发应修改对应模块目录：
+## 数据与隐私
 
-```text
-src/content/
-src/background/
-src/ai-bridge/
-src/shared/
-```
+- **小黑盒账号**　消息、收藏、点赞、评论和回复使用当前网页登录状态。扩展不会保存登录令牌。评论查询优先尝试去除个人标识，失败时回退到当前登录状态。
+- **本地数据**　浏览历史、过滤规则和 API Key 保存在浏览器本地。收藏搜索在本地匹配关键词。清空浏览历史不会影响账号收藏。
+- **AI 服务**　使用总结时，帖子标题、正文、话题、图片链接和最多 10 条评论文本会发送给你配置的服务商。扩展需要访问自定义服务地址，以拉取模型、测试连接和生成总结。
 
-社区样式位于 `src/content/styles/`。构建按文件名的数字前缀顺序拼接 CSS 模板，并保留类名变量插值。`src/global.css` 由浏览器直接加载。构建需要 PowerShell 和支持现代 JS 语法的 Node.js，生成后会自动检查入口脚本语法。
+详见[隐私说明](PRIVACY.md)。反馈问题时，请附上浏览器和扩展版本、出问题的页面类型、复现步骤，截图前请遮住个人信息和密钥。
 
-使用以下命令重新生成入口。
+## 开发与贡献
+
+准备好 PowerShell 和 Node.js，在项目根目录运行下列命令。开发 Chrome / Edge 版时可直接加载项目根目录。修改模块后先重新生成入口，再到浏览器中重新加载扩展并刷新网页。
 
 ```powershell
+# 生成扩展入口并检查脚本语法
 .\scripts\build-source-bundles.ps1
-```
 
-评论发送和个人动态的离线回归测试（需要 Node.js，不会发送网络请求）：
-
-```powershell
+# 运行已有的评论发送与个人动态离线检查
 node --test scripts/test-comment-create.cjs scripts/test-profile-events-feed.cjs
 ```
 
-### 打包
+<details>
+<summary>源码目录与打包命令</summary>
 
-生成 Chrome/Edge 上传包：
+| 修改内容 | 源文件 |
+| --- | --- |
+| 信息流、评论、收藏、设置和导航 | [src/content/](src/content/) |
+| 社区样式和全站样式 | [src/content/styles/](src/content/styles/) 按数字前缀拼接，[src/global.css](src/global.css) 由浏览器直接加载 |
+| 后台请求和 AI 服务 | [src/background/](src/background/) |
+| AI 配置表单与页面通信 | [src/options/](src/options/) 和 [src/ai-bridge/](src/ai-bridge/) |
+| 共享常量和数据处理 | [src/shared/](src/shared/) |
+| 浏览器清单 | [manifest.json](manifest.json) 和 [manifest-firefox.json](manifest-firefox.json) |
 
-```powershell
-.\scripts\build-extension.ps1
-```
+`src/content.js`、`src/background.js` 和 `src/ai-bridge.js` 由脚本生成，请修改对应模块。两个打包脚本都会重新生成入口。
 
-输出文件：
+| 目标 | PowerShell 命令 | 输出 |
+| --- | --- | --- |
+| Chrome / Edge | `.\scripts\build-extension.ps1` | `dist/better-XiaoHeiHe.zip` |
+| Firefox | `.\scripts\build-firefox.ps1` | `dist/better-XiaoHeiHe-firefox-v*.zip` 和 `build/better-xiaoheihe-firefox-v*.xpi` |
 
-```text
-dist/better-XiaoHeiHe.zip
-```
+打包后可直接加载 `build/chrome-package/` 或 `build/firefox-package/`。安装了 `web-ext` 时，Firefox 打包脚本还会执行静态检查。参见 [Chrome 商店资料](CHROME_STORE.md)。
 
-生成 Firefox 测试包和 AMO 上传包：
+</details>
 
-```powershell
-.\scripts\build-firefox.ps1
-```
+<details>
+<summary>页面匹配与接口文档</summary>
 
-输出文件：
+扩展匹配 `https://xiaoheihe.cn/*` 和 `https://www.xiaoheihe.cn/*`。社区布局增强覆盖 `/app/bbs`、`/app/topic/link`、`/app/user/profile`、`/app/user/favour`、`/app/search` 及其子路径。
 
-```text
-build/better-xiaoheihe-firefox-v*.xpi
-dist/better-XiaoHeiHe-firefox-v*.zip
-```
+- [信息流](doc/刷新帖子.md) · [帖子详情和评论区](doc/帖子详情和评论区接口.md) · [评论与回复](doc/对帖子和评论进行回复.md)
+- [消息查询](doc/通用消息查询接口.md) · [取消收藏](doc/取消收藏.md)
 
-Firefox 本地调试与签名说明见 `FIREFOX_ADAPTATION.md`。
+接口路径集中在 [state.js](src/content/state.js)，请求参数见 [api-signing.js](src/content/api-signing.js)。变更接口时请同步更新 [doc/](doc/) 中的说明。
 
-商店资料和隐私说明见：
-
-- `CHROME_STORE.md`
-- `PRIVACY.md`
-
-## 项目结构
-
-```text
-better-XiaoHeiHe/
-  _locales/               本地化文案
-  assets/                 图标等静态资源
-  doc/                    小黑盒接口说明
-  scripts/                构建与打包脚本
-  src/
-    ai-bridge/            页面与扩展之间的 AI 设置桥接
-    background/           后台请求和 AI 服务
-    content/              页面布局、信息流、评论和顶部导航
-      styles/             按顺序拼接的社区样式模板
-    global.css            全站导航样式
-    options/              AI 服务商和密钥配置页面
-    shared/               前后台共享常量与归一化逻辑
-    ai-bridge.js           生成入口
-    background.js          生成入口
-    content.js             生成入口
-  manifest.json
-```
-
-## 数据与接口
-
-评论、消息、收藏、表情和信息流数据来自小黑盒网页接口，主要包括：
-
-```text
-GET  /bbs/app/link/tree
-GET  /bbs/app/comment/sub/comments
-GET  /bbs/app/api/emojis/list
-GET  /bbs/app/user/message
-GET  /bbs/app/feeds
-GET  /bbs/web/profile/favours
-POST /bbs/app/link/favour
-POST /bbs/app/comment/support
-POST /bbs/app/profile/award/link
-POST /bbs/app/comment/create
-```
-
-收藏弹层通过 `/bbs/web/profile/favours` 分页读取帖子，最多缓存 240 条。取消收藏通过 `/bbs/app/link/favour` 提交，服务端确认成功后，同一标签页的收藏列表和弹层同步更新。详见[取消收藏接口](doc/取消收藏.md)。收藏夹分组、CY 收藏和创建收藏夹暂未接入。
-
-评论创建接口使用 `https://api.xiaoheihe.cn/bbs/app/comment/create`，通过当前网页登录 Cookie 鉴权，并在 URL 中携带当前用户的 `heybox_id`。
-
-扩展会复用页面请求中已经出现的网页环境参数，并按请求实时生成 `hkey`、`_time`、`nonce`；评论创建接口使用版本 16 的 `_rnd` 附加签名和 `web_version=3.0`。修改接口参数或签名逻辑时，应同步更新对应代码注释和 `doc/` 中的接口文档。
-
-评论列表和楼中楼查询会优先尝试去除个人标识的请求；失败时回退到当前网页登录态。扩展不会临时移除或修改浏览器中的小黑盒登录 Cookie。
-
-点赞、评论、回复和消息查询依赖当前小黑盒网页登录状态。
-
-## AI 数据说明
-
-- AI 总结使用用户自行配置的 AI 服务商。
-- API Key 保存在扩展本地存储中。
-- 生成总结时，帖子正文、图片链接和相关评论会发送给所选 AI 服务商。
-- 插件不会保存用户 Cookie、`user_pkey`、`x_xhh_tokenid` 等登录令牌。
-
-详细隐私说明请阅读 `PRIVACY.md`。
-
-## 注意事项
-
-- 小黑盒网页结构或接口发生变化时，扩展可能需要重新适配。
-- 未配置 AI 服务时，普通的信息流、评论预览、搜索、热搜和过滤功能仍可使用。
+</details>
